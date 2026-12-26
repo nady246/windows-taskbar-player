@@ -13,7 +13,7 @@ TASKBAR PLAYER places a small, fixed media bar beside the Start button on the Wi
 • Shows artwork, title, artist, play/pause, and next controls directly beside the Start button.
 • Moves along with the Start button as apps open, and resizes automatically for taskbar height and DPI.
 • Switches between full, compact, and artwork-only modes based on free space; moves near the clock if needed, and hides when there is no room.
-• Hides automatically with the taskbar during auto-hide or full-screen apps.
+• Hides automatically with the taskbar during auto-hide or full-screen apps, and while the Start menu is open.
 • Click the bar to open an upward panel with artwork, progress, previous/play/pause/next, recently played tracks, and settings.
 • Optional Spotify integration: connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add tracks to Liked Songs with the + button.
 • Without Spotify, the panel shows recently played tracks.
@@ -56,7 +56,7 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 • מציג עטיפה, שם, אמן, השהיה/הפעלה והבא ישירות לצד כפתור Start.
 • זז יחד עם כפתור Start כשנפתחות אפליקציות, ומתאים את גודלו לגובה השורה ול-DPI.
 • עובר בין שלושה מצבים לפי המקום הפנוי: מלא, קומפקטי או עטיפה בלבד. כשאין מקום ליד Start עובר לרווח הפנוי ליד השעון, וכשאין מקום בכלל מוסתר.
-• מוסתר יחד עם שורת המשימות במצב הסתרה אוטומטית או מסך מלא.
+• מוסתר יחד עם שורת המשימות במצב הסתרה אוטומטית או מסך מלא, וגם כשתפריט Start פתוח.
 • לחיצה על הסרגל פותחת חלונית עם עטיפה, התקדמות, הקודם/השהיה/הבא, מה שהתנגן קודם והגדרות.
 • חיבור אופציונלי ל-Spotify: שימוש ב-Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium) מאפשר להציג את התור, לעבור לשיר מתוכו ולהוסיף שירים ל״שירים שאהבתי״ עם כפתור +.
 • ללא חיבור ל-Spotify, החלונית מציגה את רשימת הפריטים שהתנגנו קודם.
@@ -86,14 +86,10 @@ TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת 
 6. פקדי שמע קומפקטיים
 7. מה מתנגן עכשיו
 
-## runFullTrust Justification (English)
+## runFullTrust Justification (English, as entered; limit 500 characters)
 
-TASKBAR PLAYER uses a classic Win32/WPF desktop window (.NET Framework 4.8) and requires runFullTrust to locate the Windows 11 Start button and taskbar layout via UI Automation, keep a transparent top-level overlay window aligned beside Start without modifying or injecting code into Explorer, read current media state reported to Windows, and optionally open a local loopback port for Spotify Authorization Code + PKCE sign-in.
+TASKBAR PLAYER is a classic WPF desktop app (.NET Framework 4.8) packaged as MSIX. It needs full trust to show its own window beside the Start button, read (never change) the taskbar layout through UI Automation so it does not cover other buttons, show the media information players report to Windows, and, only if the user connects Spotify, open a local loopback port (127.0.0.1) to complete the OAuth PKCE sign-in. It does not modify or inject code into Explorer and does not run elevated.
 
-## Notes for Certification Testers (English)
+## Notes for Certification Testers (English, as entered)
 
-1. Where the player appears: Launch TASKBAR PLAYER on Windows 11 with a horizontal taskbar. It appears as a small transparent bar beside the Start button (on the side away from the notification area; if there is not enough room beside Start, it moves to the free space beside the clock).
-2. How to test without Spotify: A Spotify account is not required. Play any audio or video in a web browser (or any media player that reports to Windows media controls). The bar updates to show the media artwork, title, and artist, along with play/pause and next buttons.
-3. How to open the panel: Click the player bar to open the flyout panel upward. It shows artwork, progress, previous/play/pause/next controls, recently played items, and settings.
-4. Optional Spotify integration: The Spotify queue and "+" (add to Liked Songs) button are optional and require the user's own Spotify developer Client ID (created at developer.spotify.com) and a Spotify Premium subscription. Without connecting, the app works with any media player reporting to Windows and shows recently played items in the panel.
-5. How to exit: Hover the mouse cursor over the player bar to reveal the X button, then click X to exit the app.
+No account is needed to test this app. Use Windows 11 with a horizontal taskbar. 1) Start the app: a small bar appears on the taskbar beside the Start button (on its left when the taskbar is centered; if there is no room there, next to the notification area). A settings panel opens on the first run. 2) Play any video or music in a browser or media player: the bar shows its title, artist and artwork, with pause and next. 3) Click the title to open the panel; right-click the bar, or start the app again, to open the settings. 4) To exit, hover over the bar and click X, or use Close the player in the settings. The bar is hidden while a full-screen app or the Start menu is open. 5) Spotify is optional: it needs the user's own Spotify developer Client ID and Spotify Premium, and only adds the queue and Liked Songs. Start with Windows is off until the user turns it on.
