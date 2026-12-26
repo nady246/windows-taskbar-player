@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
+
+namespace TaskbarPlayer
+{
+    public sealed class NowPlaying
+    {
+        public string AppId, AppName, Title, Artist;
+        public bool Playing, CanToggle, CanNext, CanPrevious, CanSeek;
+        public BitmapSource Art;
+        public TimeSpan Position, Duration;
+        public DateTime PositionAt;            // UTC time at which Position was true
+        public double Rate = 1.0;
+
+        public bool IsSpotify { get { return AppId != null && AppId.IndexOf("Spotify", StringComparison.OrdinalIgnoreCase) >= 0; } }
+        public string Key { get { return AppId + "\n" + Title + "\n" + Artist; } }
+
+        public TimeSpan PositionNow()
+        {
+            TimeSpan p = Position;
+            if (Playing) p += TimeSpan.FromSeconds((DateTime.UtcNow - PositionAt).TotalSeconds * Rate);
+            if (p < TimeSpan.Zero) p = TimeSpan.Zero;
+            return p > Duration ? Duration : p;
+        }
+    }
+
+    public sealed class PlayedItem { public string Title, Artist; public BitmapSource Art; }
+
+    /// <summary>Reads and controls whatever reports media to Windows. Lives on the UI thread.</summary>
+    public sealed class MediaService
+    {
+        public event Action Changed;
+        public NowPlaying Current { get; private set; }
+        public List<PlayedItem> History { get; private set; }
+        public List<KeyValuePair<string, string>> Players { get; private set; }     // id, display name
+        public string PinnedId;
+
+        readonly Dispatcher ui;
+        readonly DispatcherTimer poll;
+        readonly Dictionary<string, string> names = new Dictionary<string, string>();
+        GlobalSystemMediaTransportControlsSessionManager manager;
+        readonly List<GlobalSystemMediaTransportControlsSession> hooked = new List<GlobalSystemMediaTransportControlsSession>();
+        GlobalSystemMediaTransportControlsSession session;
+        volatile bool dirtyArt;
+        bool dirty, running;
+        string artKey;
+
+        public MediaService(Dispatcher dispatcher)
+        {
+            ui = dispatcher;
+            History = new List<PlayedItem>();
+            Players = new List<KeyValuePair<string, string>>();
+            poll = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, delegate { Request(false); }, ui);
+        }
+
+        public async Task StartAsync()
+        {
+            for (int i = 0; manager == null; i++)
+            {
+                try { manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
+                catch (Exception e) { Log.Write("media start", e); }
+                if (manager == null) await Task.Delay(i < 5 ? 1000 : 10000);     // right after sign-in the service may not be up
+            }
+            manager.SessionsChanged += delegate { Request(true); };
+            manager.CurrentSessionChanged += delegate { Request(false); };
+            poll.Start();
+            Request(true);
+        }
+
+        void Request(bool art)
+        {
+            if (art) dirtyArt = true;
+            ui.BeginInvoke(new Action(Kick), DispatcherPriority.Normal);
+        }
+
+        async void Kick()
+        {
+            dirty = true;
+            if (running || manager == null) return;
+            running = true;
+            try
+            {
+                while (dirty) { dirty = false; await RefreshAsync(); }
+            }
+            catch (Exception e) { Log.Write("media", e); }
+            finally { running = false; }
+        }
+
+        void Hook(IReadOnlyList<GlobalSystemMediaTransportControlsSession> all)
+        {
+            bool same = all.Count == hooked.Count;
+            for (int i = 0; same && i < all.Count; i++) same = ReferenceEquals(all[i], hooked[i]) || all[i].Equals(hooked[i]);
+            if (same) return;
+            foreach (var s in hooked)
+            {
+                try { s.MediaPropertiesChanged -= OnProps; s.PlaybackInfoChanged -= OnPlayback; s.TimelinePropertiesChanged -= OnTimeline; }
+                catch (Exception) { }          // the player already closed
+            }
+            hooked.Clear();
+            foreach (var s in all)
+            {
+                try { s.MediaPropertiesChanged += OnProps; s.PlaybackInfoChanged += OnPlayback; s.TimelinePropertiesChanged += OnTimeline; hooked.Add(s); }
+                catch (Exception e) { Log.Write("media hook", e); }
+            }
+        }
+
+        void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs a) { Request(true); }
+        void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs a) { Request(false); }
+        void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs a) { Request(false); }
+
+        async Task RefreshAsync()
+        {
+            bool wantArt = dirtyArt; dirtyArt = false;
+            var all = manager.GetSessions();
+            Hook(all);
+            var system = manager.GetCurrentSession();
+            string systemId = system == null ? null : system.SourceAppUserModelId;
+            var infos = new List<SessionInfo>(); var live = new List<GlobalSystemMediaTransportControlsSession>();
+            var players = new List<KeyValuePair<string, string>>();
+            foreach (var s in all)
+            {
+                try
+                {
+                    var pb = s.GetPlaybackInfo();
+                    if (pb == null || pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed) continue;
+                    string id = s.SourceAppUserModelId;
+                    infos.Add(new SessionInfo { Id = id, IsSystemCurrent = id == systemId, Playing = pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing });
+                    live.Add(s);
+                    if (!players.Exists(delegate(KeyValuePair<string, string> p) { return p.Key == id; })) players.Add(new KeyValuePair<string, string>(id, NameOf(id)));
+                }
+                catch (Exception) { }          // closed while we looked
+            }
+            int pick = SessionPicker.Pick(infos, Current == null ? null : Current.AppId, PinnedId);
+            Players = players;
+            if (pick < 0) { session = null; Publish(null); return; }
+
+            session = live[pick];
+            NowPlaying n;
+            GlobalSystemMediaTransportControlsSessionMediaProperties props;
+            try
+            {
+                props = await Within(session.TryGetMediaPropertiesAsync().AsTask(), 3000);
+                n = Read(session, infos[pick].Id, props);
+            }
+            catch (Exception e) { Log.Write("media read", e); return; }     // keep what is shown; the poll tries again
+            if (n == null) return;
+
+            bool sameTrack = Current != null && Current.Key == n.Key;
+            if (sameTrack) n.Art = Current.Art;
+            if (wantArt || !sameTrack || (n.Art == null && artKey != n.Key))
+            {
+                BitmapSource art = await LoadArt(props.Thumbnail);
+                if (art != null || !sameTrack) n.Art = art;
+                artKey = n.Key;
+            }
+            Publish(n);
+        }
+
+        NowPlaying Read(GlobalSystemMediaTransportControlsSession s, string id, GlobalSystemMediaTransportControlsSessionMediaProperties p)
+        {
+            if (p == null) return null;
+            var pb = s.GetPlaybackInfo(); var c = pb.Controls; var tl = s.GetTimelineProperties();
+            string title = (p.Title ?? "").Trim(), artist = (p.Artist ?? "").Trim();
+            if (artist.Length == 0) artist = (p.AlbumArtist ?? "").Trim();
+            var n = new NowPlaying
+            {
+                AppId = id, AppName = NameOf(id), Title = title.Length > 0 ? title : NameOf(id), Artist = artist,
+                Playing = pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                CanNext = c.IsNextEnabled, CanPrevious = c.IsPreviousEnabled, CanSeek = c.IsPlaybackPositionEnabled,
+                CanToggle = c.IsPlayPauseToggleEnabled || c.IsPauseEnabled || c.IsPlayEnabled,
+                Rate = pb.PlaybackRate ?? 1.0
+            };
+            if (tl != null)
+            {
+                n.Duration = tl.EndTime - tl.StartTime;
+                n.Position = tl.Position - tl.StartTime;
+                n.PositionAt = tl.LastUpdatedTime.UtcDateTime;
+                if (n.PositionAt.Year < 2000) n.PositionAt = DateTime.UtcNow;
+            }
+            return n;
+        }
+
+        void Publish(NowPlaying n)
+        {
+            NowPlaying old = Current;
+            if (old != null && (n == null || n.Key != old.Key))
+            {
+                if (History.Count == 0 || History[0].Title != old.Title || History[0].Artist != old.Artist)
+                    History.Insert(0, new PlayedItem { Title = old.Title, Artist = old.Artist, Art = old.Art });
+                if (History.Count > 20) History.RemoveAt(20);
+            }
+            Current = n;
+            var c = Changed; if (c != null) c();
+        }
+
+        string NameOf(string id)
+        {
+            string name;
+            if (id == null) return "";
+            if (names.TryGetValue(id, out name)) return name;
+            name = Native.AppName(id);
+            if (string.IsNullOrEmpty(name))
+            {
+                name = id;
+                int bang = name.LastIndexOf('!'); if (bang >= 0) name = name.Substring(bang + 1);
+                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
+            }
+            names[id] = name;
+            return name;
+        }
+
+        static async Task<R> Within<R>(Task<R> task, int ms)
+        {
+            if (await Task.WhenAny(task, Task.Delay(ms)) != task)
+            {
+                var ignored = task.ContinueWith(delegate(Task<R> t) { var e = t.Exception; });
+                throw new TimeoutException();
+            }
+            return await task;
+        }
+
+        static async Task<BitmapSource> LoadArt(IRandomAccessStreamReference reference)
+        {
+            if (reference == null) return null;
+            try
+            {
+                using (var stream = await Within(reference.OpenReadAsync().AsTask(), 3000))
+                using (var net = stream.AsStreamForRead())
+                {
+                    var ms = new MemoryStream();
+                    await Within(Copy(net, ms), 3000);
+                    if (ms.Length == 0) return null;
+                    ms.Position = 0;
+                    var b = new BitmapImage();
+                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                    b.DecodePixelWidth = 256; b.StreamSource = ms; b.EndInit(); b.Freeze();
+                    return b;
+                }
+            }
+            catch (Exception) { return null; }     // a missing or broken cover is normal
+        }
+
+        static async Task<bool> Copy(Stream from, Stream to) { await from.CopyToAsync(to); return true; }
+
+        public void Toggle() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TryTogglePlayPauseAsync().AsTask(); }); }
+        public void Next() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipNextAsync().AsTask(); }); }
+        public void Previous() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipPreviousAsync().AsTask(); }); }
+        public void Seek(TimeSpan t)
+        {
+            Send(delegate(GlobalSystemMediaTransportControlsSession s)
+            {
+                return s.TryChangePlaybackPositionAsync((s.GetTimelineProperties().StartTime + t).Ticks).AsTask();
+            });
+        }
+
+        async void Send(Func<GlobalSystemMediaTransportControlsSession, Task<bool>> action)
+        {
+            var s = session; if (s == null) return;
+            try { await Within(action(s), 5000); }
+            catch (Exception e) { Log.Write("media command", e); }
+            Request(false);
+        }
+
+        public void Pin(string id) { PinnedId = id; Request(true); }
+    }
+}

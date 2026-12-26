@@ -1,0 +1,354 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace TaskbarPlayer
+{
+    public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
+    public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
+    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown }
+
+    public sealed class SpotifyException : Exception
+    {
+        public SpotifyError Error; public int RetryAfterSeconds;
+        public SpotifyException() { }
+        public SpotifyException(SpotifyError e) : base("Spotify: " + e) { Error = e; }
+    }
+
+    public interface ITokenStore { string Load(); void Save(string json); void Clear(); }
+
+    /// <summary>Spotify Web API with Authorization Code + PKCE. The tokens never leave this class unencrypted except to the store.</summary>
+    public sealed class SpotifyClient
+    {
+        const string TokenUrl = "https://accounts.spotify.com/api/token", Api = "https://api.spotify.com/v1/";
+        const string Scopes = "user-read-playback-state user-read-currently-playing user-library-read user-library-modify";
+
+        sealed class Tokens { public string ClientId, Access, Refresh; public DateTime Expires; }
+        sealed class Reply { public int Status; public string Body; public int RetryAfter; }
+
+        readonly ITokenStore store; readonly HttpClient http; readonly Func<DateTime> now;
+        readonly SemaphoreSlim refreshing = new SemaphoreSlim(1, 1);
+        volatile Tokens tokens;
+        DateTime blockedUntil = DateTime.MinValue;
+
+        public SpotifyClient(ITokenStore store, HttpMessageHandler handler, Func<DateTime> utcNow)
+        {
+            this.store = store; now = utcNow;
+            http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+            tokens = Parse(store.Load());
+        }
+
+        public bool IsConnected { get { return tokens != null; } }
+
+        public void Disconnect() { tokens = null; store.Clear(); }
+
+        // ---- sign-in ----
+
+        public async Task ConnectAsync(string clientId, Action<string> openBrowser, CancellationToken ct)
+        {
+            string verifier = Random(64), state = Random(24), challenge;
+            using (var sha = SHA256.Create()) challenge = Base64Url(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier)));
+
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            string code, redirect;
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                limit.CancelAfter(TimeSpan.FromMinutes(5));
+                try
+                {
+                    listener.Start();
+                    redirect = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/callback";
+                    var result = new TaskCompletionSource<string>();
+                    using (limit.Token.Register(delegate { result.TrySetException(new SpotifyException(SpotifyError.Cancelled)); }))
+                    {
+                        var accepting = Accept(listener, state, result, limit.Token);
+                        openBrowser("https://accounts.spotify.com/authorize?response_type=code&client_id=" + Uri.EscapeDataString(clientId)
+                            + "&scope=" + Uri.EscapeDataString(Scopes) + "&redirect_uri=" + Uri.EscapeDataString(redirect)
+                            + "&state=" + state + "&code_challenge_method=S256&code_challenge=" + challenge);
+                        code = await result.Task.ConfigureAwait(false);
+                    }
+                }
+                catch (SocketException) { throw new SpotifyException(SpotifyError.Unknown); }
+                finally { limit.Cancel(); listener.Stop(); }
+            }
+
+            var form = new Dictionary<string, string> {
+                { "grant_type", "authorization_code" }, { "code", code }, { "redirect_uri", redirect }, { "client_id", clientId }, { "code_verifier", verifier } };
+            Tokens t = await RequestTokens(form, clientId, null, ct).ConfigureAwait(false);
+            store.Save(Serialize(t));
+            blockedUntil = DateTime.MinValue;
+            tokens = t;
+        }
+
+        /// <summary>Serves each browser connection separately, so an idle one can't block the real callback.</summary>
+        static async Task Accept(TcpListener listener, string state, TaskCompletionSource<string> result, CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    TcpClient c = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                    var ignored = Serve(c, state, result, ct);
+                }
+            }
+            catch (Exception e)
+            {
+                if (!ct.IsCancellationRequested) result.TrySetException(e is SocketException ? new SpotifyException(SpotifyError.Unknown) : e);
+            }
+        }
+
+        static async Task Serve(TcpClient client, string state, TaskCompletionSource<string> result, CancellationToken ct)
+        {
+            using (client)
+            using (ct.Register(client.Close))
+            {
+                try
+                {
+                    NetworkStream s = client.GetStream();
+                    var data = new byte[8192]; int n = 0; string head = "";
+                    while (head.IndexOf("\r\n\r\n", StringComparison.Ordinal) < 0)
+                    {
+                        if (n == data.Length) return;
+                        int got = await s.ReadAsync(data, n, data.Length - n, ct).ConfigureAwait(false);
+                        if (got == 0) return;
+                        n += got; head = Encoding.ASCII.GetString(data, 0, n);
+                    }
+                    string[] first = head.Substring(0, head.IndexOf("\r\n", StringComparison.Ordinal)).Split(' ');
+                    string target = first.Length > 1 ? first[1] : "", path = target, query = "";
+                    int q = target.IndexOf('?'); if (q >= 0) { path = target.Substring(0, q); query = target.Substring(q + 1); }
+                    var args = Query(query);
+                    string gotState, code, error;
+                    args.TryGetValue("state", out gotState); args.TryGetValue("code", out code); args.TryGetValue("error", out error);
+
+                    // Anything without our state isn't Spotify's answer to this request: refuse it and keep waiting.
+                    if (first[0] != "GET" || path != "/callback" || gotState != state || (code == null && error == null))
+                    { await Answer(s, "404 Not Found", "", ct).ConfigureAwait(false); return; }
+
+                    bool ok = !string.IsNullOrEmpty(code) && error == null;
+                    try
+                    {
+                        await Answer(s, "200 OK", "<!doctype html><meta charset=utf-8><title>TASKBAR PLAYER</title><body style='font:18px Segoe UI;text-align:center;margin-top:20vh'>"
+                            + (ok ? "<p dir=rtl>האישור התקבל. אפשר לסגור את הדף.</p><p>Approved. You can close this page.</p>"
+                                  : "<p dir=rtl>החיבור בוטל. אפשר לסגור את הדף.</p><p>Cancelled. You can close this page.</p>"), ct).ConfigureAwait(false);
+                    }
+                    catch (Exception) { }             // the browser left early, the answer still counts
+                    if (ok) result.TrySetResult(code);
+                    else result.TrySetException(new SpotifyException(error == "access_denied" ? SpotifyError.Cancelled : SpotifyError.Unknown));
+                }
+                catch (Exception) { }                 // a broken connection; the next one may be the real one
+            }
+        }
+
+        static async Task Answer(NetworkStream s, string status, string html, CancellationToken ct)
+        {
+            byte[] body = Encoding.UTF8.GetBytes(html);
+            byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+            await s.WriteAsync(head, 0, head.Length, ct).ConfigureAwait(false);
+            await s.WriteAsync(body, 0, body.Length, ct).ConfigureAwait(false);
+        }
+
+        static Dictionary<string, string> Query(string q)
+        {
+            var d = new Dictionary<string, string>();
+            foreach (string part in q.Split('&'))
+            {
+                int i = part.IndexOf('='); if (i <= 0) continue;
+                d[part.Substring(0, i)] = Uri.UnescapeDataString(part.Substring(i + 1).Replace('+', ' '));
+            }
+            return d;
+        }
+
+        // ---- tokens ----
+
+        async Task<Tokens> RequestTokens(Dictionary<string, string> form, string clientId, string oldRefresh, CancellationToken ct)
+        {
+            Reply r = await Send(HttpMethod.Post, TokenUrl, form, null, ct).ConfigureAwait(false);
+            var o = Json(r.Body) as IDictionary<string, object>;
+            if (r.Status == 200)
+            {
+                string access = Str(o, "access_token"), refresh = Str(o, "refresh_token") ?? oldRefresh;
+                if (string.IsNullOrEmpty(access) || string.IsNullOrEmpty(refresh)) throw new SpotifyException(SpotifyError.Unknown);
+                object e; double seconds = 3600;
+                if (o.TryGetValue("expires_in", out e) && e != null) double.TryParse(Convert.ToString(e, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds);
+                return new Tokens { ClientId = clientId, Access = access, Refresh = refresh, Expires = now().AddSeconds(seconds) };
+            }
+            string error = Str(o, "error");
+            if (error == "invalid_grant") throw new SpotifyException(SpotifyError.AuthExpired);
+            if (error == "invalid_client") throw new SpotifyException(SpotifyError.BadClientId);
+            throw Failure(r);
+        }
+
+        async Task<Tokens> Fresh(string rejectedAccess, CancellationToken ct)
+        {
+            Tokens t = tokens;
+            if (t == null) throw new SpotifyException(SpotifyError.NotConnected);
+            if (t.Access != rejectedAccess && t.Expires > now().AddSeconds(60)) return t;
+            try { await refreshing.WaitAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw new SpotifyException(SpotifyError.Cancelled); }
+            try
+            {
+                t = tokens;                         // another call may have refreshed while this one waited
+                if (t == null) throw new SpotifyException(SpotifyError.NotConnected);
+                if (t.Access != rejectedAccess && t.Expires > now().AddSeconds(60)) return t;
+                Tokens fresh;
+                try
+                {
+                    fresh = await RequestTokens(new Dictionary<string, string> { { "grant_type", "refresh_token" }, { "refresh_token", t.Refresh }, { "client_id", t.ClientId } },
+                        t.ClientId, t.Refresh, ct).ConfigureAwait(false);
+                }
+                catch (SpotifyException e)
+                {
+                    if (e.Error == SpotifyError.AuthExpired && tokens == t) Disconnect();
+                    throw;
+                }
+                if (tokens != t) throw new SpotifyException(SpotifyError.NotConnected);     // disconnected meanwhile
+                tokens = fresh; store.Save(Serialize(fresh));
+                return fresh;
+            }
+            finally { refreshing.Release(); }
+        }
+
+        // ---- calls ----
+
+        async Task<string> Call(HttpMethod method, string path, CancellationToken ct)
+        {
+            Tokens t = await Fresh(null, ct).ConfigureAwait(false);
+            Reply r = await Send(method, Api + path, null, t.Access, ct).ConfigureAwait(false);
+            if (r.Status == 401)
+            {
+                t = await Fresh(t.Access, ct).ConfigureAwait(false);
+                r = await Send(method, Api + path, null, t.Access, ct).ConfigureAwait(false);
+            }
+            if (r.Status >= 200 && r.Status < 300) return r.Body;
+            throw Failure(r);
+        }
+
+        static SpotifyException Failure(Reply r)
+        {
+            if (r.Status == 401) return new SpotifyException(SpotifyError.AuthExpired);
+            if (r.Status == 403) return new SpotifyException(SpotifyError.Forbidden);
+            if (r.Status == 429) return new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = r.RetryAfter };
+            return new SpotifyException(r.Status >= 500 ? SpotifyError.Network : SpotifyError.Unknown);
+        }
+
+        async Task<Reply> Send(HttpMethod method, string url, Dictionary<string, string> form, string bearer, CancellationToken ct)
+        {
+            double wait = (blockedUntil - now()).TotalSeconds;
+            if (wait > 0) throw new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = (int)Math.Ceiling(wait) };
+            try
+            {
+                using (var m = new HttpRequestMessage(method, url))
+                {
+                    if (form != null) m.Content = new FormUrlEncodedContent(form);
+                    if (bearer != null) m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                    using (HttpResponseMessage a = await http.SendAsync(m, ct).ConfigureAwait(false))
+                    {
+                        var r = new Reply { Status = (int)a.StatusCode, Body = a.Content == null ? "" : await a.Content.ReadAsStringAsync().ConfigureAwait(false) };
+                        if (r.Status == 429)
+                        {
+                            var h = a.Headers.RetryAfter; double s = 30;
+                            if (h != null && h.Delta != null) s = h.Delta.Value.TotalSeconds;
+                            else if (h != null && h.Date != null) s = (h.Date.Value.UtcDateTime - now()).TotalSeconds;
+                            r.RetryAfter = (int)Math.Max(1, Math.Min(s, 7 * 86400));
+                            blockedUntil = now().AddSeconds(r.RetryAfter);
+                        }
+                        return r;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw new SpotifyException(ct.IsCancellationRequested ? SpotifyError.Cancelled : SpotifyError.Network); }
+            catch (HttpRequestException) { throw new SpotifyException(SpotifyError.Network); }
+            catch (System.IO.IOException) { throw new SpotifyException(SpotifyError.Network); }
+        }
+
+        public async Task<QueueResult> GetQueueAsync(CancellationToken ct)
+        {
+            var o = Json(await Call(HttpMethod.Get, "me/player/queue", ct).ConfigureAwait(false)) as IDictionary<string, object>;
+            var r = new QueueResult();
+            if (o == null) return r;
+            r.Current = Item(Get(o, "currently_playing"));
+            foreach (object x in List(o, "queue")) { QueueItem i = Item(x); if (i != null) r.Items.Add(i); }
+            return r;
+        }
+
+        public async Task<bool> IsSavedAsync(string trackUri, CancellationToken ct)
+        {
+            var a = Json(await Call(HttpMethod.Get, "me/library/contains?uris=" + Uri.EscapeDataString(trackUri), ct).ConfigureAwait(false)) as IEnumerable;
+            if (a != null) foreach (object x in a) return x is bool && (bool)x;
+            return false;
+        }
+
+        public Task SaveAsync(string trackUri, CancellationToken ct) { return Call(HttpMethod.Put, "me/library?uris=" + Uri.EscapeDataString(trackUri), ct); }
+
+        // ---- reading JSON that may be missing anything ----
+
+        static QueueItem Item(object raw)
+        {
+            var o = raw as IDictionary<string, object>; if (o == null) return null;
+            var names = new List<string>();
+            foreach (object a in List(o, "artists")) { string n = Str(a as IDictionary<string, object>, "name"); if (!string.IsNullOrEmpty(n)) names.Add(n); }
+            var show = Get(o, "show") as IDictionary<string, object>;
+            string artist = names.Count > 0 ? string.Join(", ", names) : Str(show, "name") ?? "";
+            IEnumerable images = List(o, "images");
+            if (!images.GetEnumerator().MoveNext()) images = List(Get(o, "album") as IDictionary<string, object> ?? show, "images");
+            return new QueueItem { Uri = Str(o, "uri"), Title = Str(o, "name") ?? "", Artist = artist, ImageUrl = Image(images) };
+        }
+
+        static string Image(IEnumerable images)
+        {
+            string first = null, best = null; int bestWidth = int.MaxValue;
+            foreach (object x in images)
+            {
+                var o = x as IDictionary<string, object>; string url = Str(o, "url"); if (string.IsNullOrEmpty(url)) continue;
+                if (first == null) first = url;
+                object w = Get(o, "width"); int width = w is int ? (int)w : 0;
+                if (width >= 64 && width < bestWidth) { best = url; bestWidth = width; }
+            }
+            return best ?? first;
+        }
+
+        static object Get(IDictionary<string, object> o, string key) { object v; return o != null && o.TryGetValue(key, out v) ? v : null; }
+        static string Str(IDictionary<string, object> o, string key) { return Get(o, key) as string; }
+        static IEnumerable List(IDictionary<string, object> o, string key) { object v = Get(o, key); return v is string || !(v is IEnumerable) ? new object[0] : (IEnumerable)v; }
+
+        static object Json(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return null;
+            try { return new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(s); }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+
+        static string Serialize(Tokens t)
+        {
+            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "clientId", t.ClientId }, { "access", t.Access }, { "refresh", t.Refresh },
+                { "expiresUtc", t.Expires.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) } });
+        }
+
+        static Tokens Parse(string json)
+        {
+            var o = Json(json) as IDictionary<string, object>; long ticks;
+            var t = new Tokens { ClientId = Str(o, "clientId"), Access = Str(o, "access"), Refresh = Str(o, "refresh") };
+            if (string.IsNullOrEmpty(t.ClientId) || string.IsNullOrEmpty(t.Refresh)) return null;
+            if (!long.TryParse(Str(o, "expiresUtc"), out ticks) || ticks < 0 || ticks > DateTime.MaxValue.Ticks) ticks = 0;
+            t.Expires = new DateTime(ticks, DateTimeKind.Utc);
+            return t;
+        }
+
+        static string Random(int bytes)
+        {
+            var b = new byte[bytes]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b);
+            return Base64Url(b);
+        }
+        static string Base64Url(byte[] b) { return Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
+    }
+}

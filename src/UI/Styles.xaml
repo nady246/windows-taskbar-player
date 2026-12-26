@@ -1,0 +1,95 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style x:Key="Focus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+    <Rectangle RadiusX="5" RadiusY="5" StrokeThickness="2" Stroke="{DynamicResource Fg}" SnapsToDevicePixels="True"/>
+  </ControlTemplate></Setter.Value></Setter></Style>
+
+  <Style x:Key="Btn" TargetType="Button">
+    <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+    <Setter Property="Background" Value="{DynamicResource Clear}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Grid Background="{DynamicResource Clear}">
+        <Border Background="{TemplateBinding Background}" CornerRadius="4"/>
+        <Border x:Name="H" CornerRadius="4" Background="{DynamicResource Hover}" Opacity="0"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Opacity" Value="1"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.55"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.38"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource Btn}">
+    <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+    <Setter Property="FontSize" Value="14"/>
+  </Style>
+
+  <Style x:Key="Main" TargetType="Button">
+    <Setter Property="Foreground" Value="{DynamicResource Bg}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="B" Background="{DynamicResource Fg}" CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=4, FallbackValue=4}" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.7"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.38"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style x:Key="Toggle" TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+      <Grid Background="{DynamicResource Clear}" MinHeight="36">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <ContentPresenter VerticalAlignment="Center"/>
+        <Border x:Name="Track" Grid.Column="1" Width="38" Height="20" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Fg2}" Background="{DynamicResource Clear}">
+          <Ellipse x:Name="Dot" Width="12" Height="12" Fill="{DynamicResource Fg2}" HorizontalAlignment="Left" Margin="3,0"/>
+        </Border>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsChecked" Value="True">
+          <Setter TargetName="Track" Property="Background" Value="{DynamicResource Fg}"/>
+          <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Bg}"/>
+          <Setter TargetName="Dot" Property="HorizontalAlignment" Value="Right"/>
+        </Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.38"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style x:Key="Seek" TargetType="Slider">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="IsMoveToPointEnabled" Value="True"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+      <Grid Height="16" Background="{DynamicResource Clear}">
+        <Track x:Name="PART_Track">
+          <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate>
+            <Grid Background="#01808080"><Rectangle Height="4" RadiusX="2" RadiusY="2" Fill="{DynamicResource Fg}"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+          <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate>
+            <Grid Background="#01808080"><Rectangle Height="4" RadiusX="2" RadiusY="2" Fill="{DynamicResource Line}"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+          <Track.Thumb><Thumb Focusable="False"><Thumb.Template><ControlTemplate><Ellipse Width="12" Height="12" Fill="{DynamicResource Fg}"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+        </Track>
+      </Grid>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+      <Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate>
+        <Border Margin="2,0" CornerRadius="2" Background="{DynamicResource Fg2}" Opacity="0.6"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="ToolTip">
+    <Setter Property="Background" Value="{DynamicResource Bg}"/><Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="Padding" Value="8,5"/>
+  </Style>
+</ResourceDictionary>

@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Windows.ApplicationModel;
+
+namespace TaskbarPlayer
+{
+    /// <summary>The panel that opens from the player: controls, queue, recent tracks and settings.</summary>
+    public sealed class FlyoutWindow : Window
+    {
+        const string RedirectUri = "http://127.0.0.1:8000/callback";
+        const double PanelWidth = 360;
+
+        readonly App app;
+        readonly IntPtr handle;
+        readonly DispatcherTimer clock;
+        readonly Dictionary<string, BitmapImage> covers = new Dictionary<string, BitmapImage>();
+        readonly StackPanel main = new StackPanel(), settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
+        readonly Border art; readonly TextBlock title, artist, source, elapsed, total, startupNote;
+        readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
+        readonly ScrollViewer scroll;
+        readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        IntPtr previous;
+        TaskbarState anchor; bool seeking, filling; string listsKey, playersKey, spotifyKey; string typedId;
+
+        public bool ShowsSettings { get { return settings.Visibility == Visibility.Visible; } }
+
+        public FlyoutWindow(App app)
+        {
+            this.app = app; typedId = app.Settings.SpotifyClientId ?? "";
+            Title = "TASKBAR PLAYER"; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
+            Width = PanelWidth; SizeToContent = SizeToContent.Height; WindowStartupLocation = WindowStartupLocation.Manual; Left = -32000; Top = -32000;
+            FlowDirection = S.He ? FlowDirection.RightToLeft : FlowDirection.LeftToRight; UseLayoutRounding = true;
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 13;
+            SetResourceReference(BackgroundProperty, "Bg");
+
+            // header
+            art = Ui.Art(76, 6);
+            title = Ui.Text(15, true, false); title.TextWrapping = TextWrapping.Wrap; title.MaxHeight = 42;
+            artist = Ui.Text(13, false, true); source = Ui.Text(11, false, true); source.Margin = new Thickness(0, 3, 0, 0);
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
+            texts.Children.Add(title); texts.Children.Add(artist); texts.Children.Add(source);
+            add = Ui.Icon(Ui.Add, S.AddLiked, 34, 34, delegate { app.Like(null); });
+            var gear = Ui.Icon(Ui.Gear, S.SettingsTitle, 34, 34, delegate { ShowPage(true); });
+            var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(add);
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition()); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(art); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
+            main.Children.Add(head);
+
+            // position (always left to right, like every player)
+            seek = new Slider { Style = Ui.Style("Seek"), Margin = new Thickness(8, 0, 8, 0), SmallChange = 5, LargeChange = 15 };
+            System.Windows.Automation.AutomationProperties.SetName(seek, S.Seek);
+            elapsed = Ui.Text(11, false, true); total = Ui.Text(11, false, true);
+            seekRow = new Grid { FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 12, 0, 0) };
+            seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); seekRow.ColumnDefinitions.Add(new ColumnDefinition()); seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(seek, 1); Grid.SetColumn(total, 2); elapsed.VerticalAlignment = total.VerticalAlignment = VerticalAlignment.Center;
+            seekRow.Children.Add(elapsed); seekRow.Children.Add(seek); seekRow.Children.Add(total);
+            seek.PreviewMouseLeftButtonDown += delegate { seeking = true; };
+            seek.PreviewMouseLeftButtonUp += delegate { CommitSeek(); };
+            seek.LostMouseCapture += delegate { if (seeking && Mouse.LeftButton == MouseButtonState.Released) CommitSeek(); };
+            seek.PreviewKeyUp += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Left || e.Key == Key.Right) CommitSeek(); };
+            seek.PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Left || e.Key == Key.Right) seeking = true; };
+            seek.ValueChanged += delegate { if (!filling) elapsed.Text = Clock(TimeSpan.FromSeconds(seek.Value)); };
+            main.Children.Add(seekRow);
+
+            prev = Ui.Icon(Ui.Previous, S.Previous, 40, 40, delegate { app.Media.Previous(); });
+            next = Ui.Icon(Ui.Next, S.Next, 40, 40, delegate { app.Media.Next(); });
+            toggle = Ui.Icon(Ui.Pause, S.Pause, 44, 44, delegate { app.Media.Toggle(); });
+            toggle.Style = Ui.Style("Main"); toggle.Tag = new CornerRadius(22); toggle.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); toggle.FontSize = 17; toggle.Margin = new Thickness(14, 0, 14, 0);
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 8, 0, 4) };
+            controls.Children.Add(prev); controls.Children.Add(toggle); controls.Children.Add(next);
+            main.Children.Add(controls);
+            main.Children.Add(players);
+            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Content = lists, Focusable = false, Margin = new Thickness(0, 4, 0, 0) };
+            main.Children.Add(scroll);
+
+            // settings
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            bar.Children.Add(Ui.Icon(Ui.Back, S.Back, 34, 34, delegate { ShowPage(false); }));
+            ((Button)bar.Children[0]).FlowDirection = FlowDirection;              // the arrow points the way the text reads
+            var head2 = Ui.Text(15, true, false); head2.Text = S.SettingsTitle; head2.VerticalAlignment = VerticalAlignment.Center; head2.Margin = new Thickness(6, 0, 0, 0);
+            bar.Children.Add(head2); settings.Children.Add(bar);
+            startup = Toggle(S.Startup, false, null);
+            startup.Click += delegate { SetStartup(startup.IsChecked == true); };
+            settings.Children.Add(startup);
+            startupNote = Ui.Text(12, false, true); startupNote.Text = S.StartupBlocked; startupNote.TextWrapping = TextWrapping.Wrap; startupNote.Visibility = Visibility.Collapsed;
+            settings.Children.Add(startupNote);
+            settings.Children.Add(Toggle(S.HideIdle, app.Settings.HideWhenIdle, delegate(bool v) { app.Settings.HideWhenIdle = v; app.SettingsChanged(); }));
+            settings.Children.Add(Toggle(S.AllMonitors, app.Settings.AllMonitors, delegate(bool v) { app.Settings.AllMonitors = v; app.SettingsChanged(); }));
+            settings.Children.Add(Rule()); settings.Children.Add(spotifyBox); settings.Children.Add(Rule());
+            var last = new WrapPanel(); settings.Children.Add(last);
+            var quit = Wide(S.CloseApp, delegate { app.Quit(); }); quit.Margin = new Thickness(0, 0, 6, 0); last.Children.Add(quit);
+            last.Children.Add(Wide(S.OtherLanguage, delegate { app.SwitchLanguage(); }));
+            var about = Ui.Text(11, false, true); about.TextWrapping = TextWrapping.Wrap; about.Margin = new Thickness(0, 8, 0, 0);
+            about.Text = "TASKBAR PLAYER " + App.Version + ". " + S.Unofficial; settings.Children.Add(about);
+            settings.Visibility = Visibility.Collapsed;
+
+            var pages = new Grid { Margin = new Thickness(16) }; pages.Children.Add(main); pages.Children.Add(settings);
+            Content = pages;
+
+            handle = new WindowInteropHelper(this).EnsureHandle();
+            int round = 2; Native.DwmSetWindowAttribute(handle, 33, ref round, 4);
+            long ex = Native.GetWindowLongPtr(handle, Native.GWL_EXSTYLE).ToInt64();
+            Native.SetWindowLongPtr(handle, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TOOLWINDOW));
+
+            clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            clock.Tick += delegate { Tick(); };
+            Deactivated += delegate { CloseIt(); };
+            PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; if (ShowsSettings) ShowPage(false); else CloseIt(); } };
+            // once at once, and once after Windows has really resized the window
+            SizeChanged += delegate { Place(); Dispatcher.BeginInvoke(new Action(Place), DispatcherPriority.Render); };
+        }
+
+        public void OpenAt(TaskbarState state, bool showSettings)
+        {
+            anchor = state;
+            IntPtr front = Native.GetForegroundWindow(); if (front != handle && Native.PidOf(front) != ownPid) previous = front;
+            MaxHeight = double.PositiveInfinity;
+            ShowPage(showSettings);
+            Update();
+            RectI r = state.Placement.Mode == BarMode.Hidden ? Work(state.Taskbar) : state.Placement.Rect;
+            // onto the right monitor first, so that sizes are measured with its DPI
+            Native.SetWindowPos(handle, Native.TOPMOST, r.Left, r.Top - 10, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Show(); UpdateLayout(); Place(); Activate(); Native.SetForegroundWindow(handle);
+            clock.Start();
+        }
+
+        public void CloseIt()
+        {
+            if (!IsVisible) return;
+            clock.Stop(); seeking = false;
+            // give the keyboard back to the program that had it, or Windows hands it to the player on the taskbar
+            if (Native.GetForegroundWindow() == handle && previous != IntPtr.Zero && Native.IsWindowVisible(previous)) Native.SetForegroundWindow(previous);
+            Hide();
+        }
+
+        static RectI Work(IntPtr taskbar)
+        {
+            var mi = new Native.MONITORINFO { cbSize = 40 };
+            Native.GetMonitorInfo(Native.MonitorFromWindow(taskbar, 2), ref mi);
+            return mi.rcWork;
+        }
+
+        void Place()
+        {
+            if (anchor == null || !IsVisible) return;
+            RectI work = Work(anchor.Taskbar), bar = anchor.Placement.Rect, me;
+            double scale = anchor.Scale; int gap = (int)Math.Round(12 * scale);
+            double max = (work.Height - 2 * gap) / scale;
+            if (MaxHeight != max) { MaxHeight = max; scroll.MaxHeight = Math.Max(80, Math.Min(300, max - 230)); }
+            Native.GetWindowRect(handle, out me);
+            bool hidden = anchor.Placement.Mode == BarMode.Hidden;
+            int x = hidden ? work.Left + gap : bar.Left + bar.Width / 2 - me.Width / 2;
+            x = Math.Max(work.Left + gap, Math.Min(x, work.Right - gap - me.Width));
+            int y = anchor.Placement.OpensUp
+                ? Math.Min(hidden ? work.Bottom : bar.Top, work.Bottom) - gap - me.Height
+                : Math.Max(hidden ? work.Top : bar.Bottom, work.Top) + gap;
+            Native.SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        }
+
+        public async void ShowPage(bool toSettings)
+        {
+            main.Visibility = toSettings ? Visibility.Collapsed : Visibility.Visible;
+            settings.Visibility = toSettings ? Visibility.Visible : Visibility.Collapsed;
+            if (toSettings) ShowStartup(await AutoStart.GetAsync());
+        }
+
+        void ShowStartup(StartupTaskState? s)
+        {
+            startup.IsEnabled = s != null && s != StartupTaskState.DisabledByUser && s != StartupTaskState.DisabledByPolicy;
+            startup.IsChecked = s == StartupTaskState.Enabled || s == StartupTaskState.EnabledByPolicy;
+            if (s == StartupTaskState.EnabledByPolicy) startup.IsEnabled = false;
+            startupNote.Visibility = s == StartupTaskState.DisabledByUser ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async void SetStartup(bool on)
+        {
+            startup.IsEnabled = false;
+            var s = await AutoStart.SetAsync(on);
+            ShowStartup(s ?? await AutoStart.GetAsync());
+        }
+
+        public void Update()
+        {
+            NowPlaying n = app.Media.Current;
+            bool left = !S.He;
+            Ui.SetArt(art, n == null ? null : n.Art);
+            Ui.SetText(title, n == null ? S.Nothing : n.Title, left);
+            Ui.SetText(artist, n == null ? "" : n.Artist, left);
+            Ui.SetText(source, n == null ? "" : n.AppName, left);
+            add.Visibility = n != null && n.IsSpotify ? Visibility.Visible : Visibility.Collapsed;
+            bool liked = app.Spotify.IsSaved(n);
+            add.Content = liked ? Ui.Check : Ui.Add; Ui.Name(add, liked ? S.InLiked : S.AddLiked);
+            bool playing = n != null && n.Playing;
+            toggle.Content = playing ? Ui.Pause : Ui.Play; Ui.Name(toggle, playing ? S.Pause : S.Play);
+            toggle.IsEnabled = n != null && n.CanToggle; prev.IsEnabled = n != null && n.CanPrevious; next.IsEnabled = n != null && n.CanNext;
+            Tick(); FillPlayers(); FillLists(); FillSpotify();
+        }
+
+        void Tick()
+        {
+            NowPlaying n = app.Media.Current;
+            bool has = n != null && n.Duration.TotalSeconds >= 1;
+            seekRow.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            if (!has || seeking) return;
+            filling = true;
+            seek.Maximum = n.Duration.TotalSeconds; seek.IsEnabled = n.CanSeek; seek.Value = n.PositionNow().TotalSeconds;
+            elapsed.Text = Clock(n.PositionNow()); total.Text = Clock(n.Duration);
+            filling = false;
+        }
+
+        static string Clock(TimeSpan t) { return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"); }
+
+        void CommitSeek()
+        {
+            if (!seeking) return;
+            seeking = false;
+            NowPlaying n = app.Media.Current; if (n == null || !n.CanSeek) return;
+            TimeSpan to = TimeSpan.FromSeconds(seek.Value);
+            n.Position = to; n.PositionAt = DateTime.UtcNow;        // show it at once, the player confirms later
+            app.Media.Seek(to);
+        }
+
+        void FillPlayers()
+        {
+            NowPlaying n = app.Media.Current;
+            string key = n == null ? "" : n.AppId; foreach (var p in app.Media.Players) key += "|" + p.Key;
+            if (key == playersKey) return; playersKey = key;
+            players.Children.Clear();
+            if (app.Media.Players.Count < 2) return;
+            players.Children.Add(Heading(S.OtherPlayers));
+            var wrap = new WrapPanel(); players.Children.Add(wrap);
+            foreach (var p in app.Media.Players)
+            {
+                string id = p.Key; bool on = n != null && n.AppId == id;
+                var b = new Button { Style = Ui.Style(on ? "Main" : "Btn"), Content = p.Value, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 6) };
+                b.Click += delegate { app.Media.Pin(id); };
+                wrap.Children.Add(b);
+            }
+        }
+
+        void FillLists()
+        {
+            var sp = app.Spotify; NowPlaying n = app.Media.Current;
+            bool spotify = n != null && n.IsSpotify;
+            string key = spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            if (sp.Queue != null) foreach (var q in sp.Queue) key += "|" + q.Uri;
+            foreach (var h in app.Media.History) key += "|" + h.Title + (h.Art == null);
+            if (key == listsKey) return; listsKey = key;
+            lists.Children.Clear();
+
+            if (spotify)
+            {
+                lists.Children.Add(Heading(S.UpNext));
+                if (!sp.IsConnected)
+                {
+                    lists.Children.Add(Para(S.QueueNeeds));
+                    var b = Wide(S.Connect, delegate { ShowPage(true); }); lists.Children.Add(b);
+                }
+                else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
+                else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));
+                else if (sp.Queue.Count == 0) lists.Children.Add(Para(S.QueueEmpty));
+                else foreach (var q in sp.Queue) lists.Children.Add(Row(q.Title, q.Artist, Cover(q.ImageUrl)));
+            }
+            if (app.Media.History.Count > 0)
+            {
+                lists.Children.Add(Heading(S.Recent));
+                foreach (var h in app.Media.History) lists.Children.Add(Row(h.Title, h.Artist, h.Art));
+            }
+        }
+
+        BitmapImage Cover(string url)
+        {
+            Uri u; BitmapImage b;
+            if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out u) || u.Scheme != "https") return null;
+            if (covers.TryGetValue(url, out b)) return b;
+            if (covers.Count > 100) covers.Clear();
+            try
+            {
+                b = new BitmapImage(); b.BeginInit(); b.UriSource = u; b.DecodePixelWidth = 96; b.EndInit();
+                b.DownloadFailed += delegate { covers.Remove(url); };
+                covers[url] = b; return b;
+            }
+            catch (Exception e) { Log.Write("cover", e); return null; }
+        }
+
+        void FillSpotify()
+        {
+            var sp = app.Spotify;
+            string key = sp.IsConnected + "|" + sp.Connecting + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            if (key == spotifyKey) return; spotifyKey = key;
+            spotifyBox.Children.Clear();
+            var h = Ui.Text(13, true, false); h.Text = sp.IsConnected ? S.Connected : S.Connect; h.Margin = new Thickness(0, 0, 0, 4); spotifyBox.Children.Add(h);
+            if (sp.IsConnected) { if (sp.Error != null) spotifyBox.Children.Add(Para(S.Error(sp.Error))); spotifyBox.Children.Add(Wide(S.Disconnect, delegate { sp.Disconnect(); })); return; }
+            if (sp.Connecting) { spotifyBox.Children.Add(Para(S.Connecting)); spotifyBox.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); return; }
+
+            spotifyBox.Children.Add(Para(S.ConnectHow));
+            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var site = Wide(S.OpenSite, delegate { App.OpenUrl("https://developer.spotify.com/dashboard"); }); site.Margin = new Thickness(0, 0, 6, 0);
+            Button copy = null;
+            copy = Wide(S.Copy, delegate { try { Clipboard.SetText(RedirectUri); copy.Content = S.Copied; } catch (Exception e) { Log.Write("clipboard", e); } });
+            row.Children.Add(site); row.Children.Add(copy); spotifyBox.Children.Add(row);
+            var uri = Ui.Text(12, false, true); uri.Text = RedirectUri; uri.FlowDirection = FlowDirection.LeftToRight; uri.TextAlignment = S.He ? TextAlignment.Right : TextAlignment.Left; uri.Margin = new Thickness(0, 0, 0, 8); spotifyBox.Children.Add(uri);
+
+            var box = new TextBox { Text = typedId, MaxLength = 64, Padding = new Thickness(8, 6, 8, 6), FlowDirection = FlowDirection.LeftToRight, BorderThickness = new Thickness(1) };
+            box.SetResourceReference(Control.BackgroundProperty, "Card"); box.SetResourceReference(Control.ForegroundProperty, "Fg"); box.SetResourceReference(Control.BorderBrushProperty, "Line"); box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
+            System.Windows.Automation.AutomationProperties.SetName(box, "Client ID");
+            box.TextChanged += delegate { typedId = box.Text; };
+            spotifyBox.Children.Add(box);
+            var note = Para(sp.Error == null ? "" : S.Error(sp.Error)); note.Margin = new Thickness(0, 6, 0, 0); note.Visibility = sp.Error == null ? Visibility.Collapsed : Visibility.Visible;
+            var go = new Button { Style = Ui.Style("Main"), Content = S.Connect, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 8, 0, 0) };
+            go.Click += delegate
+            {
+                string id = typedId.Trim();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-zA-Z]{32}$")) { note.Text = S.BadClientId; note.Visibility = Visibility.Visible; return; }
+                app.Settings.SpotifyClientId = id; app.Settings.Save();
+                var ignored = sp.ConnectAsync(id);
+            };
+            spotifyBox.Children.Add(go); spotifyBox.Children.Add(note);
+        }
+
+        static TextBlock Heading(string text) { var t = Ui.Text(12, true, true); t.Text = text; t.Margin = new Thickness(0, 10, 0, 4); return t; }
+        static TextBlock Para(string text) { var t = Ui.Text(12.5, false, false); t.Text = text; t.TextWrapping = TextWrapping.Wrap; t.LineHeight = 18; t.Margin = new Thickness(0, 0, 0, 8); return t; }
+        static Border Rule() { var b = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 10) }; b.SetResourceReference(Border.BackgroundProperty, "Line"); return b; }
+
+        static Button Wide(string text, Action click)
+        {
+            var b = new Button { Style = Ui.Style("Btn"), Content = text, Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
+            b.SetResourceReference(Control.BackgroundProperty, "Hover"); b.Click += delegate { click(); }; return b;
+        }
+
+        static CheckBox Toggle(string text, bool on, Action<bool> changed)
+        {
+            var c = new CheckBox { Style = Ui.Style("Toggle"), Content = text, IsChecked = on };
+            if (changed != null) c.Click += delegate { changed(c.IsChecked == true); };
+            return c;
+        }
+
+        static UIElement Row(string t, string a, ImageSource image)
+        {
+            var g = new Grid { Margin = new Thickness(0, 3, 6, 3) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); g.ColumnDefinitions.Add(new ColumnDefinition());
+            var pic = Ui.Art(36, 4); Ui.SetArt(pic, image); g.Children.Add(pic);
+            var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            var one = Ui.Text(13, false, false); Ui.SetText(one, t, !S.He); s.Children.Add(one);
+            if (!string.IsNullOrEmpty(a)) { var two = Ui.Text(11.5, false, true); Ui.SetText(two, a, !S.He); s.Children.Add(two); }
+            Grid.SetColumn(s, 1); g.Children.Add(s);
+            return g;
+        }
+    }
+}

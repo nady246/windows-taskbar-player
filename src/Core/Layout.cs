@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+
+namespace TaskbarPlayer
+{
+    public struct RectI
+    {
+        public int Left, Top, Right, Bottom;
+        public RectI(int l, int t, int r, int b) { Left = l; Top = t; Right = r; Bottom = b; }
+        public int Width { get { return Right - Left; } }
+        public int Height { get { return Bottom - Top; } }
+        public bool IsEmpty { get { return Right <= Left || Bottom <= Top; } }
+        public bool Same(RectI o) { return Left == o.Left && Top == o.Top && Right == o.Right && Bottom == o.Bottom; }
+        public override string ToString() { return Left + "," + Top + "," + Right + "," + Bottom; }
+    }
+
+    public enum BarMode { Hidden, Mini, Compact, Full }
+
+    /// <summary>What the taskbar looks like now, in physical pixels.</summary>
+    public sealed class TaskbarSnapshot
+    {
+        public RectI Bar;
+        public RectI Monitor;
+        public double Scale = 1.0;
+        public RectI Start;
+        public RectI Tray;
+        public List<RectI> Obstacles = new List<RectI>();
+    }
+
+    public sealed class Placement
+    {
+        public BarMode Mode;
+        public RectI Rect;
+        public bool OpensUp = true;
+    }
+
+    /// <summary>Decides where the player goes. Pure arithmetic, see docs/SPEC.md for the rules.</summary>
+    public static class Layout
+    {
+        const double Margin = 8, FullMin = 200, FullMax = 300, CompactWidth = 116, MiniWidth = 40;
+
+        public static Placement Compute(TaskbarSnapshot s)
+        {
+            var hidden = new Placement { Mode = BarMode.Hidden };
+            hidden.OpensUp = (s.Bar.Top + s.Bar.Bottom) >= (s.Monitor.Top + s.Monitor.Bottom);
+            if (s.Bar.IsEmpty || s.Start.IsEmpty || s.Bar.Height > s.Bar.Width) return hidden;
+            int visible = Math.Min(s.Bar.Bottom, s.Monitor.Bottom) - Math.Max(s.Bar.Top, s.Monitor.Top);
+            if (visible * 2 < s.Bar.Height) return hidden;
+
+            double scale = s.Scale > 0 ? s.Scale : 1.0;
+            bool hasTray = !s.Tray.IsEmpty;
+            bool trayIsLeft = hasTray && Center(s.Tray) < Center(s.Start);
+
+            // Beside Start, on the side away from the notification area.
+            Placement p = Beside(s, s.Start, !trayIsLeft, scale, hidden.OpensUp);
+            if (p == null && hasTray) p = Beside(s, s.Tray, !trayIsLeft, scale, hidden.OpensUp);
+            return p ?? hidden;
+        }
+
+        static double Center(RectI r) { return (r.Left + (double)r.Right) / 2; }
+
+        static Placement Beside(TaskbarSnapshot s, RectI anchor, bool toLeft, double scale, bool opensUp)
+        {
+            int edge = toLeft ? anchor.Left : anchor.Right;
+            if (edge < s.Bar.Left || edge > s.Bar.Right) return null;
+            int far = toLeft ? s.Bar.Left : s.Bar.Right;
+            foreach (RectI o in s.Obstacles)
+            {
+                if (o.IsEmpty || o.Bottom <= s.Bar.Top || o.Top >= s.Bar.Bottom) continue;
+                if (toLeft && o.Left < edge) far = Math.Max(far, o.Right);
+                if (!toLeft && o.Right > edge) far = Math.Min(far, o.Left);
+            }
+            int margin = (int)Math.Round(Margin * scale);
+            int usablePx = (toLeft ? edge - far : far - edge) - 2 * margin;
+            double usable = usablePx / scale + 1e-6;
+
+            BarMode mode; double dip;
+            if (usable >= FullMin) { mode = BarMode.Full; dip = Math.Min(usable, FullMax); }
+            else if (usable >= CompactWidth) { mode = BarMode.Compact; dip = CompactWidth; }
+            else if (usable >= MiniWidth) { mode = BarMode.Mini; dip = MiniWidth; }
+            else return null;
+
+            int width = Math.Min(usablePx, (int)Math.Round(dip * scale));
+            int left = toLeft ? edge - margin - width : edge + margin;
+            return new Placement { Mode = mode, OpensUp = opensUp, Rect = new RectI(left, s.Bar.Top, left + width, s.Bar.Bottom) };
+        }
+    }
+}
