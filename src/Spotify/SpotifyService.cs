@@ -12,7 +12,8 @@ namespace TaskbarPlayer
         public event Action Changed;
         public List<QueueItem> Queue { get; private set; }
         public SpotifyException Error { get; private set; }
-        public SpotifyException LikeError { get; private set; }      // why the last "+" did nothing
+        public SpotifyException Notice { get; private set; }      // why the last click did nothing
+        public string JumpingTo { get; private set; }                // the song the user picked in the queue, while on the way to it
         public bool Loading { get; private set; }
         public bool Connecting { get { return connecting != null; } }
         public bool IsConnected { get { return client.IsConnected; } }
@@ -48,7 +49,7 @@ namespace TaskbarPlayer
         }
 
         /// <summary>What Spotify said about the previous song no longer counts.</summary>
-        public void TrackChanged() { track++; current = null; LikeError = null; }
+        public void TrackChanged() { track++; current = null; if (JumpingTo == null) Notice = null; }
 
         public Task RefreshAsync()
         {
@@ -84,27 +85,77 @@ namespace TaskbarPlayer
         /// <summary>Adds the track on screen. Never adds a different one if Spotify has already moved on.</summary>
         public async Task LikeAsync(Func<NowPlaying> shown)
         {
-            LikeError = null;
+            Notice = null;
             NowPlaying wanted = shown(); int g = generation;
             for (int i = 0; i < 3 && !Matches(wanted); i++)
             {
                 if (i > 0) await Task.Delay(1000);              // Spotify's server is a little behind the player
                 await RefreshAsync();
                 if (g != generation || shown() == null || shown().Key != wanted.Key) return;      // the song changed: add nothing
-                if (Error != null) { LikeError = Error; Raise(); return; }
+                if (Error != null) { Notice = Error; Raise(); return; }
             }
-            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { LikeError = new SpotifyException(SpotifyError.NoMatch); Raise(); return; }
+            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(SpotifyError.NoMatch); Raise(); return; }
             string uri = current.Uri;
             try { await client.SaveAsync(uri, CancellationToken.None); if (g == generation) { savedUri = uri; saved = true; savedAt = Environment.TickCount; } }
-            catch (SpotifyException e) { if (g == generation) LikeError = e; }
-            catch (Exception e) { Log.Write("spotify like", e); LikeError = new SpotifyException { Error = SpotifyError.Unknown }; }
+            catch (SpotifyException e) { if (g == generation) Notice = e; }
+            catch (Exception e) { Log.Write("spotify like", e); Notice = new SpotifyException { Error = SpotifyError.Unknown }; }
             Raise();
+        }
+
+        /// <summary>
+        /// Moves the player to a song the user picked in the queue, as Spotify itself does: the songs before it are skipped
+        /// and the playlist goes on after it. If the player ends up elsewhere, the song is started directly.
+        /// </summary>
+        public async Task JumpAsync(QueueItem wanted, int position)
+        {
+            if (JumpingTo != null || wanted == null || string.IsNullOrEmpty(wanted.Uri)) return;
+            Notice = null;
+            if (!client.CanControl) { Notice = new SpotifyException(SpotifyError.NeedsReconnect); Raise(); return; }
+            int g = generation; JumpingTo = wanted.Uri; Raise();
+            SpotifyException failed = null;
+            try
+            {
+                QueueResult q = await client.GetQueueAsync(CancellationToken.None);       // the list on screen may be old
+                if (g != generation) return;
+                int at = Nearest(q.Items, wanted.Uri, position);
+                for (int i = 0; i <= at; i++) { await client.NextAsync(CancellationToken.None); if (g != generation) return; }
+                bool there = false;
+                for (int i = 0; at >= 0 && i < 4 && !there; i++)
+                {
+                    await Task.Delay(Pause);
+                    QueueResult now = await client.GetQueueAsync(CancellationToken.None);
+                    if (g != generation) return;
+                    there = now.Current != null && now.Current.Uri == wanted.Uri;
+                }
+                if (!there)
+                {
+                    var uris = new List<string> { wanted.Uri };
+                    for (int i = at + 1; at >= 0 && i < q.Items.Count; i++) if (!string.IsNullOrEmpty(q.Items[i].Uri)) uris.Add(q.Items[i].Uri);
+                    await client.PlayAsync(uris, CancellationToken.None);
+                }
+            }
+            catch (SpotifyException e) { failed = e; }
+            catch (Exception e) { Log.Write("spotify jump", e); failed = new SpotifyException(SpotifyError.Unknown); }
+            finally { JumpingTo = null; }
+            if (g != generation) return;
+            await RefreshAsync();
+            if (g == generation) { Notice = failed; Raise(); }
+        }
+
+        public int Pause = 700;                // ms between looks at the player; shorter in tests
+
+        static int Nearest(List<QueueItem> items, string uri, int position)
+        {
+            int best = -1;
+            for (int i = 0; i < items.Count; i++)
+                if (items[i].Uri == uri && (best < 0 || Math.Abs(i - position) < Math.Abs(best - position))) best = i;
+            return best;
         }
 
         public async Task ConnectAsync(string clientId)
         {
             if (Connecting) return;
-            connecting = new CancellationTokenSource(); Error = null; Raise();
+            connecting = new CancellationTokenSource(); Error = null; Notice = null; Raise();
             try { await client.ConnectAsync(clientId, App.OpenUrl, connecting.Token); }
             catch (SpotifyException e) { Error = e; }
             catch (Exception e) { Log.Write("spotify connect", e); Error = new SpotifyException { Error = SpotifyError.Unknown }; }
@@ -117,7 +168,7 @@ namespace TaskbarPlayer
 
         public void Disconnect()
         {
-            generation++; client.Disconnect(); LikeError = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
+            generation++; client.Disconnect(); Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
         }
     }
 }

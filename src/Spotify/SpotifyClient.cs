@@ -15,7 +15,7 @@ namespace TaskbarPlayer
 {
     public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
     public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
-    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch }
+    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect }
 
     public sealed class SpotifyException : Exception
     {
@@ -30,9 +30,14 @@ namespace TaskbarPlayer
     public sealed class SpotifyClient
     {
         const string TokenUrl = "https://accounts.spotify.com/api/token", Api = "https://api.spotify.com/v1/";
-        const string Scopes = "user-read-playback-state user-read-currently-playing user-library-read user-library-modify";
+        const string Scopes = "user-read-playback-state user-read-currently-playing user-library-read user-library-modify " + Control;
+        const string Control = "user-modify-playback-state";
 
-        sealed class Tokens { public string ClientId, Access, Refresh; public DateTime Expires; }
+        /// <summary>The address to register at Spotify. Fixed, because the user copies it into a form there.</summary>
+        public const int Port = 43821;
+        public const string RedirectUri = "http://127.0.0.1:43821/callback";
+
+        sealed class Tokens { public string ClientId, Access, Refresh, Scope; public DateTime Expires; }
         sealed class Reply { public int Status; public string Body; public int RetryAfter; }
 
         readonly ITokenStore store; readonly HttpClient http; readonly Func<DateTime> now;
@@ -50,6 +55,9 @@ namespace TaskbarPlayer
 
         public bool IsConnected { get { return tokens != null; } }
 
+        /// <summary>False for a connection made before the app could change the song: the user has to approve once more.</summary>
+        public bool CanControl { get { Tokens t = tokens; return t != null && (" " + t.Scope + " ").Contains(" " + Control + " "); } }
+
         public void Disconnect() { lock (gate) { tokens = null; store.Clear(); } }
 
         // ---- sign-in ----
@@ -59,14 +67,13 @@ namespace TaskbarPlayer
             string verifier = Random(64), state = Random(24), challenge;
             using (var sha = SHA256.Create()) challenge = Base64Url(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier)));
 
-            var listener = new TcpListener(IPAddress.Loopback, 0);
+            TcpListener listener = Listen();
             string code, redirect;
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 limit.CancelAfter(TimeSpan.FromMinutes(5));
                 try
                 {
-                    listener.Start();
                     redirect = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/callback";
                     var result = new TaskCompletionSource<string>();
                     using (limit.Token.Register(delegate { result.TrySetException(new SpotifyException(SpotifyError.Cancelled)); }))
@@ -87,6 +94,15 @@ namespace TaskbarPlayer
             Tokens t = await RequestTokens(form, clientId, null, ct).ConfigureAwait(false);
             blockedUntil = DateTime.MinValue;
             lock (gate) { store.Save(Serialize(t)); tokens = t; }
+        }
+
+        static TcpListener Listen()
+        {
+            try { var l = new TcpListener(IPAddress.Loopback, Port); l.Start(); return l; }
+            catch (SocketException) { }
+            // Another program holds the port. With PKCE Spotify accepts any port on 127.0.0.1 when the path matches.
+            try { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return l; }
+            catch (SocketException) { throw new SpotifyException(SpotifyError.Unknown); }
         }
 
         /// <summary>Serves each browser connection separately, so an idle one can't block the real callback.</summary>
@@ -179,7 +195,7 @@ namespace TaskbarPlayer
                 if (string.IsNullOrEmpty(access) || string.IsNullOrEmpty(refresh)) throw new SpotifyException(SpotifyError.Unknown);
                 object e; double seconds = 3600;
                 if (o.TryGetValue("expires_in", out e) && e != null) double.TryParse(Convert.ToString(e, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds);
-                return new Tokens { ClientId = clientId, Access = access, Refresh = refresh, Expires = now().AddSeconds(seconds) };
+                return new Tokens { ClientId = clientId, Access = access, Refresh = refresh, Scope = Str(o, "scope"), Expires = now().AddSeconds(seconds) };
             }
             string error = Str(o, "error");
             if (error == "invalid_grant") throw new SpotifyException(SpotifyError.AuthExpired);
@@ -213,6 +229,7 @@ namespace TaskbarPlayer
                 lock (gate)
                 {
                     if (tokens != t) throw new SpotifyException(SpotifyError.NotConnected);     // disconnected meanwhile
+                    if (string.IsNullOrEmpty(fresh.Scope)) fresh.Scope = t.Scope;
                     tokens = fresh; store.Save(Serialize(fresh));
                 }
                 return fresh;
@@ -222,14 +239,14 @@ namespace TaskbarPlayer
 
         // ---- calls ----
 
-        async Task<string> Call(HttpMethod method, string path, CancellationToken ct)
+        async Task<string> Call(HttpMethod method, string path, CancellationToken ct, string json = null)
         {
             Tokens t = await Fresh(null, ct).ConfigureAwait(false);
-            Reply r = await Send(method, Api + path, null, t.Access, ct).ConfigureAwait(false);
+            Reply r = await Send(method, Api + path, null, t.Access, ct, json).ConfigureAwait(false);
             if (r.Status == 401)
             {
                 t = await Fresh(t.Access, ct).ConfigureAwait(false);
-                r = await Send(method, Api + path, null, t.Access, ct).ConfigureAwait(false);
+                r = await Send(method, Api + path, null, t.Access, ct, json).ConfigureAwait(false);
             }
             if (r.Status >= 200 && r.Status < 300) return r.Body;
             throw Failure(r);
@@ -243,7 +260,7 @@ namespace TaskbarPlayer
             return new SpotifyException(r.Status >= 500 ? SpotifyError.Network : SpotifyError.Unknown);
         }
 
-        async Task<Reply> Send(HttpMethod method, string url, Dictionary<string, string> form, string bearer, CancellationToken ct)
+        async Task<Reply> Send(HttpMethod method, string url, Dictionary<string, string> form, string bearer, CancellationToken ct, string json = null)
         {
             double wait = (blockedUntil - now()).TotalSeconds;
             if (wait > 0) throw new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = (int)Math.Ceiling(wait) };
@@ -252,6 +269,7 @@ namespace TaskbarPlayer
                 using (var m = new HttpRequestMessage(method, url))
                 {
                     if (form != null) m.Content = new FormUrlEncodedContent(form);
+                    if (json != null) m.Content = new StringContent(json, Encoding.UTF8, "application/json");
                     if (bearer != null) m.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
                     using (HttpResponseMessage a = await http.SendAsync(m, ct).ConfigureAwait(false))
                     {
@@ -291,6 +309,13 @@ namespace TaskbarPlayer
         }
 
         public Task SaveAsync(string trackUri, CancellationToken ct) { return Call(HttpMethod.Put, "me/library?uris=" + Uri.EscapeDataString(trackUri), ct); }
+
+        public Task NextAsync(CancellationToken ct) { return Call(HttpMethod.Post, "me/player/next", ct); }
+
+        public Task PlayAsync(IEnumerable<string> trackUris, CancellationToken ct)
+        {
+            return Call(HttpMethod.Put, "me/player/play", ct, new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "uris", trackUris } }));
+        }
 
         // ---- reading JSON that may be missing anything ----
 
@@ -333,14 +358,14 @@ namespace TaskbarPlayer
 
         static string Serialize(Tokens t)
         {
-            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "clientId", t.ClientId }, { "access", t.Access }, { "refresh", t.Refresh },
+            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "clientId", t.ClientId }, { "access", t.Access }, { "refresh", t.Refresh }, { "scope", t.Scope },
                 { "expiresUtc", t.Expires.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) } });
         }
 
         static Tokens Parse(string json)
         {
             var o = Json(json) as IDictionary<string, object>; long ticks;
-            var t = new Tokens { ClientId = Str(o, "clientId"), Access = Str(o, "access"), Refresh = Str(o, "refresh") };
+            var t = new Tokens { ClientId = Str(o, "clientId"), Access = Str(o, "access"), Refresh = Str(o, "refresh"), Scope = Str(o, "scope") };
             if (string.IsNullOrEmpty(t.ClientId) || string.IsNullOrEmpty(t.Refresh)) return null;
             if (!long.TryParse(Str(o, "expiresUtc"), out ticks) || ticks < 0 || ticks > DateTime.MaxValue.Ticks) ticks = 0;
             t.Expires = new DateTime(ticks, DateTimeKind.Utc);

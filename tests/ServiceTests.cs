@@ -4,9 +4,53 @@ namespace TaskbarPlayer.Tests
 {
     static class ServiceTests
     {
+        /// <summary>A pretend Spotify player with a queue. Lag: how many looks show the old state. Broken: "next" does nothing.</summary>
+        sealed class Player : HttpMessageHandler
+        {
+            public List<string> Order = new List<string> { "0", "1", "2", "3", "2", "5" }; public int At, Nexts, Lag; public bool Broken; public string Played; public HttpStatusCode NextStatus = HttpStatusCode.NoContent; int seen; public Action OnNext;
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
+            {
+                await Task.Delay(5); string u = m.RequestUri.AbsoluteUri;
+                if (m.Method == HttpMethod.Post) { Nexts++; if (NextStatus == HttpStatusCode.NoContent && !Broken) At++; seen = 0; if (OnNext != null) OnNext(); return new HttpResponseMessage(NextStatus); }
+                if (m.Method == HttpMethod.Put) { Played = await m.Content.ReadAsStringAsync(); return new HttpResponseMessage(HttpStatusCode.NoContent); }
+                if (u.Contains("/contains")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[false]") };
+                int at = Nexts > 0 && seen++ < Lag ? 0 : At; string q = "";
+                for (int i = at + 1; i < Order.Count; i++) q += (q == "" ? "" : ",") + "{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[i] + "\"}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"currently_playing\":{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[at] + "\"},\"queue\":[" + q + "]}") };
+            }
+        }
+        static SpotifyService With(Player p, Store s) { return new SpotifyService(new SpotifyClient(s, p, delegate { return DateTime.UtcNow; })) { Pause = 10 }; }
+        static QueueItem Pick(string id) { return new QueueItem { Uri = "spotify:track:" + id }; }
+
+        static async Task Address()
+        {
+            for (int busy = 0; busy < 2; busy++)
+            {
+                System.Net.Sockets.TcpListener other = null; if (busy == 1) { other = new System.Net.Sockets.TcpListener(IPAddress.Loopback, SpotifyClient.Port); other.Start(); }
+                string url = ""; var stop = new CancellationTokenSource(); var c = new SpotifyClient(new Store(), new Web(), delegate { return DateTime.UtcNow; });
+                try { await c.ConnectAsync("id", delegate(string u) { url = Uri.UnescapeDataString(u); stop.Cancel(); }, stop.Token); } catch (SpotifyException) { }
+                bool exact = url.Contains("redirect_uri=http://127.0.0.1:43821/callback&");
+                T.Ok(busy == 0 ? exact : !exact && url.Contains("redirect_uri=http://127.0.0.1:") && url.Contains("/callback&"), busy == 0 ? "address is exactly the one shown to the user" : "port taken: uses another one");
+                T.Ok(url.Contains("user-modify-playback-state"), "asks to control playback"); if (other != null) other.Stop();
+            }
+        }
+
+        static async Task Jumps()
+        {
+            var p = new Player(); var s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.At == 1 && p.Nexts == 1 && p.Played == null && s.Notice == null, "jump: first in the queue");
+            p = new Player { Lag = 2 }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 3 && p.Played == null, "jump: third in the queue, server lags, not started twice");
+            p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("2"), 3); T.Ok(p.At == 4, "jump: the song is in the queue twice, goes to the one clicked");
+            p = new Player { Broken = true }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Played == "{\"uris\":[\"spotify:track:3\",\"spotify:track:2\",\"spotify:track:5\"]}", "jump: skipping failed, starts the song and what follows it: " + p.Played);
+            p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("77"), 2); T.Ok(p.Nexts == 0 && p.Played == "{\"uris\":[\"spotify:track:77\"]}", "jump: no longer in the queue, starts it directly");
+            p = new Player { NextStatus = HttpStatusCode.Forbidden }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && p.Played == null && s.Notice != null && s.Notice.Error == SpotifyError.Forbidden && s.JumpingTo == null, "jump: refused, stops and says so");
+            var old = new Store(); old.Json = old.Json.Replace("user-modify-playback-state", "x"); p = new Player(); s = With(p, old); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Nexts == 0 && s.Notice.Error == SpotifyError.NeedsReconnect, "jump: older connection asks for approval");
+            p = new Player(); s = With(p, new Store()); await Task.WhenAll(s.JumpAsync(Pick("3"), 2), s.JumpAsync(Pick("3"), 2)); T.Ok(p.At == 3, "jump: a double click moves once");
+            p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
+        }
+
         sealed class Store : ITokenStore
         {
-            public string Json = "{\"clientId\":\"c\",\"access\":\"a\",\"refresh\":\"r\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(1).Ticks + "\"}";
+            public string Json = "{\"clientId\":\"c\",\"access\":\"a\",\"refresh\":\"r\",\"scope\":\"user-modify-playback-state\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(1).Ticks + "\"}";
             public string Load() { return Json; } public void Save(string j) { Json = j; } public void Clear() { Json = null; }
         }
         sealed class Web : HttpMessageHandler
@@ -27,12 +71,13 @@ namespace TaskbarPlayer.Tests
         static int Main() { Run().Wait(); Console.WriteLine("service: passed " + T.Passed + ", failed " + T.Failed); return T.Failed; }
         static async Task Run()
         {
+            await Jumps(); await Address();
             var w = new Web(); var s = New(w, new Store()); var one = Song("Intro", "One");
             await s.LikeAsync(delegate { return one; }); T.Ok(w.Added.Count == 1 && w.Added[0] == "spotify:track:1" && s.IsSaved(one), "adds the song on screen");
 
             w = new Web(); s = New(w, new Store()); await s.RefreshAsync();              // server still on "Intro" by One
             var two = Song("Intro", "Two"); s.TrackChanged(); await s.LikeAsync(delegate { return two; });
-            T.Ok(w.Added.Count == 0 && s.LikeError != null && s.LikeError.Error == SpotifyError.NoMatch, "same title, other artist: adds nothing and says so"); T.Ok(!s.IsSaved(two), "no false check mark");
+            T.Ok(w.Added.Count == 0 && s.Notice != null && s.Notice.Error == SpotifyError.NoMatch, "same title, other artist: adds nothing and says so"); T.Ok(!s.IsSaved(two), "no false check mark");
 
             w = new Web(); s = New(w, new Store()); var shown = Song("New", "X"); int asked = 0; w.OnQueue = delegate { if (++asked == 1) { w.Title = "New"; w.Artist = "X"; w.Uri = "spotify:track:2"; } };
             await s.LikeAsync(delegate { return shown; }); T.Ok(w.Added.Count == 1 && w.Added[0] == "spotify:track:2", "waits for a server that lags behind");
@@ -40,8 +85,8 @@ namespace TaskbarPlayer.Tests
             w = new Web { Title = "Old" }; s = New(w, new Store()); NowPlaying cur = Song("A", "One"); w.OnQueue = delegate { cur = Song("B", "One"); w.Title = "B"; };
             await s.LikeAsync(delegate { return cur; }); T.Ok(w.Added.Count == 0, "song changed after the click: adds nothing");
 
-            w = new Web { Uri = "spotify:episode:5" }; s = New(w, new Store()); await s.LikeAsync(delegate { return one; }); T.Ok(w.Added.Count == 0 && s.LikeError != null, "podcast: adds nothing and says so");
-            w = new Web { PutStatus = HttpStatusCode.Forbidden }; s = New(w, new Store()); await s.LikeAsync(delegate { return one; }); T.Ok(!s.IsSaved(one) && s.LikeError.Error == SpotifyError.Forbidden, "refused: not shown as added");
+            w = new Web { Uri = "spotify:episode:5" }; s = New(w, new Store()); await s.LikeAsync(delegate { return one; }); T.Ok(w.Added.Count == 0 && s.Notice != null, "podcast: adds nothing and says so");
+            w = new Web { PutStatus = HttpStatusCode.Forbidden }; s = New(w, new Store()); await s.LikeAsync(delegate { return one; }); T.Ok(!s.IsSaved(one) && s.Notice.Error == SpotifyError.Forbidden, "refused: not shown as added");
             w = new Web(); s = New(w, new Store()); await s.LikeAsync(delegate { return Song("Intro", "One, Guest"); }); T.Ok(w.Added.Count == 1, "Windows lists all artists");
 
             w = new Web(); var st = new Store(); s = New(w, st); w.OnQueue = delegate { s.Disconnect(); }; await s.RefreshAsync();

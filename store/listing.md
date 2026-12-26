@@ -15,13 +15,13 @@ TASKBAR PLAYER places a small, fixed media bar beside the Start button on the Wi
 • Switches between full, compact, and artwork-only modes based on free space; moves near the clock if needed, and hides when there is no room.
 • Hides automatically with the taskbar during auto-hide or full-screen apps.
 • Click the bar to open an upward panel with artwork, progress, previous/play/pause/next, recently played tracks, and settings.
-• Optional Spotify integration: connect with your own Client ID from developer.spotify.com (Premium required) to view the queue and add tracks to Liked Songs with the + button.
+• Optional Spotify integration: connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add tracks to Liked Songs with the + button.
 • Without Spotify, the panel shows recently played tracks.
 • Runs as a transparent window above the taskbar without modifying or injecting code into Explorer.
 • Hover over the bar and click X to close the app.
 • Free, with no ads, no analytics, and no server of its own.
 
-Note: Vertical taskbars, Windows 10, and jumping to a track from the queue are not supported.
+Note: Vertical taskbars and Windows 10 are not supported.
 
 TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliated with Spotify or Microsoft.
 
@@ -58,13 +58,13 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 • עובר בין שלושה מצבים לפי המקום הפנוי: מלא, קומפקטי או עטיפה בלבד. כשאין מקום ליד Start עובר לרווח הפנוי ליד השעון, וכשאין מקום בכלל מוסתר.
 • מוסתר יחד עם שורת המשימות במצב הסתרה אוטומטית או מסך מלא.
 • לחיצה על הסרגל פותחת חלונית עם עטיפה, התקדמות, הקודם/השהיה/הבא, מה שהתנגן קודם והגדרות.
-• חיבור אופציונלי ל-Spotify: שימוש ב-Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium) מאפשר להציג את התור ולהוסיף שירים ל״שירים שאהבתי״ עם כפתור +.
+• חיבור אופציונלי ל-Spotify: שימוש ב-Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium) מאפשר להציג את התור, לעבור לשיר מתוכו ולהוסיף שירים ל״שירים שאהבתי״ עם כפתור +.
 • ללא חיבור ל-Spotify, החלונית מציגה את רשימת הפריטים שהתנגנו קודם.
 • פועל כחלון שקוף מעל שורת המשימות בלי לגעת ב-Explorer ובלי להזריק קוד.
 • מעבר עם העכבר מציג כפתור X לסגירת האפליקציה.
 • חינמי, ללא פרסומות, ללא אנליטיקס וללא שרת משלו.
 
-הערה: שורת משימות אנכית, Windows 10 וקפיצה לשיר מתוך התור אינם נתמכים.
+הערה: שורת משימות אנכית ו-Windows 10 אינם נתמכים.
 
 TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת על ידי Spotify או Microsoft, אינה מאושרת על ידן ואינה קשורה אליהן.
 

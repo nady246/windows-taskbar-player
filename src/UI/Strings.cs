@@ -19,6 +19,9 @@ namespace TaskbarPlayer
         public static string CloseApp { get { return P("סגירת הנגן", "Close the player"); } }
         public static string Open { get { return P("פתיחת החלונית", "Open the panel"); } }
         public static string UpNext { get { return P("הבא בתור ב-Spotify", "Up next on Spotify"); } }
+        public static string JumpTo { get { return P("מעבר לשיר: ", "Go to: "); } }
+        public static string Jumping { get { return P("עובר לשיר…", "Going to the song…"); } }
+        public static string Reconnect { get { return P("אישור ב-Spotify", "Approve in Spotify"); } }
         public static string OpenSpotify { get { return P("פתיחת Spotify", "Open Spotify"); } }
         public static string Recent { get { return P("התנגן קודם", "Recently played"); } }
         public static string QueueEmpty { get { return P("התור ריק", "The queue is empty"); } }
@@ -56,6 +59,7 @@ namespace TaskbarPlayer
                 case SpotifyError.Forbidden: return P("Spotify לא אישר את הבקשה. צריך Premium, וחשבון שמורשה באפליקציה שיצרת.", "Spotify refused. You need Premium and an account allowed in the app you created.");
                 case SpotifyError.RateLimited: return P("יותר מדי בקשות ל-Spotify. אפשר לנסות שוב מאוחר יותר.", "Too many requests to Spotify. Try again later.");
                 case SpotifyError.BadClientId: return BadClientId;
+                case SpotifyError.NeedsReconnect: return P("כדי לעבור לשיר מתוך התור, Spotify צריך אישור נוסף. מאשרים פעם אחת בדפדפן.", "To jump to a song in the queue, Spotify needs one more approval in the browser.");
                 case SpotifyError.NoMatch: return P("Spotify לא זיהה את השיר הזה, אז הוא לא נוסף.", "Spotify didn't recognise this item, so it was not added.");
                 case SpotifyError.Cancelled: return P("החיבור בוטל.", "The connection was cancelled.");
                 default: return P("משהו השתבש מול Spotify.", "Something went wrong with Spotify.");

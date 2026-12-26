@@ -50,6 +50,7 @@ namespace TaskbarPlayer
         volatile bool dirtyArt;
         bool dirty, running;
         string artKey;
+        DateTime shownSince;
         HashSet<string> wasPlaying = new HashSet<string>();
 
         public MediaService(Dispatcher dispatcher)
@@ -218,10 +219,12 @@ namespace TaskbarPlayer
             NowPlaying old = Current;
             if (old != null && (n == null || n.Key != old.Key))
             {
-                if (History.Count == 0 || History[0].Title != old.Title || History[0].Artist != old.Artist)
+                bool heard = (DateTime.UtcNow - shownSince).TotalSeconds >= 3;       // songs skipped on the way don't count
+                if (heard) if (History.Count == 0 || History[0].Title != old.Title || History[0].Artist != old.Artist)
                     History.Insert(0, new PlayedItem { Title = old.Title, Artist = old.Artist, Art = old.Art });
                 if (History.Count > 20) History.RemoveAt(20);
             }
+            if (old == null || n == null || n.Key != old.Key) shownSince = DateTime.UtcNow;
             Current = n;
             var c = Changed; if (c != null) c();
         }

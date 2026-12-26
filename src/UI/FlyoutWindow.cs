@@ -15,7 +15,7 @@ namespace TaskbarPlayer
     /// <summary>The panel that opens from the player: controls, queue, recent tracks and settings.</summary>
     public sealed class FlyoutWindow : Window
     {
-        const string RedirectUri = "http://127.0.0.1:8000/callback";
+        const string RedirectUri = SpotifyClient.RedirectUri;
         const double PanelWidth = 360;
 
         readonly App app;
@@ -261,7 +261,7 @@ namespace TaskbarPlayer
         {
             var sp = app.Spotify; NowPlaying n = app.Media.Current;
             bool spotify = n != null && n.IsSpotify;
-            string key = (sp.LikeError == null ? "" : sp.LikeError.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            string key = sp.JumpingTo + "|" + sp.Connecting + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
             if (sp.Queue != null) foreach (var q in sp.Queue) key += "|" + q.Uri;
             foreach (var h in app.Media.History) key += "|" + h.Title + (h.Art == null);
             if (key == listsKey) return; listsKey = key;
@@ -269,7 +269,11 @@ namespace TaskbarPlayer
 
             if (spotify)
             {
-                if (sp.LikeError != null) lists.Children.Add(Para(S.Error(sp.LikeError)));
+                if (sp.Notice != null) lists.Children.Add(Para(S.Error(sp.Notice)));
+                if (sp.Notice != null && sp.Notice.Error == SpotifyError.NeedsReconnect)
+                    lists.Children.Add(Wide(S.Reconnect, delegate { var t = sp.ConnectAsync(app.Settings.SpotifyClientId); }));
+                if (sp.Connecting) { lists.Children.Add(Para(S.Connecting)); lists.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); }
+                if (sp.JumpingTo != null) lists.Children.Add(Para(S.Jumping));
                 lists.Children.Add(Heading(S.UpNext));
                 if (!sp.IsConnected)
                 {
@@ -281,7 +285,7 @@ namespace TaskbarPlayer
                 else if (sp.Queue.Count == 0) lists.Children.Add(Para(S.QueueEmpty));
                 else
                 {
-                    foreach (var q in sp.Queue) lists.Children.Add(Link(Row(q.Title, q.Artist, Cover(q.ImageUrl)), q));
+                    for (int i = 0; i < sp.Queue.Count; i++) lists.Children.Add(Link(Row(sp.Queue[i].Title, sp.Queue[i].Artist, Cover(sp.Queue[i].ImageUrl)), sp.Queue[i], i));
                     lists.Children.Add(Wide(S.OpenSpotify, delegate { App.OpenUrl("spotify:"); }));
                 }
             }
@@ -292,13 +296,14 @@ namespace TaskbarPlayer
             }
         }
 
-        /// <summary>A song in the queue opens its page in Spotify.</summary>
-        static UIElement Link(UIElement row, QueueItem q)
+        /// <summary>A click on a song in the queue moves the player to it.</summary>
+        UIElement Link(UIElement row, QueueItem q, int position)
         {
             if (q.Uri == null || !System.Text.RegularExpressions.Regex.IsMatch(q.Uri, "^spotify:(track|episode):[0-9A-Za-z]+$")) return row;
             var b = new Button { Style = Ui.Style("Btn"), Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            Ui.Name(b, q.Title + (string.IsNullOrEmpty(q.Artist) ? "" : " – " + q.Artist));
-            b.Click += delegate { App.OpenUrl(q.Uri); };
+            Ui.Name(b, S.JumpTo + q.Title + (string.IsNullOrEmpty(q.Artist) ? "" : " – " + q.Artist));
+            b.IsEnabled = app.Spotify.JumpingTo == null;
+            b.Click += delegate { var t = app.Spotify.JumpAsync(q, position); };
             return b;
         }
 

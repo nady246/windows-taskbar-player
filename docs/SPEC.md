@@ -30,7 +30,7 @@ Rules (DIP values are multiplied by Scale):
 ```csharp
 public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
 public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items; }
-public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch }
+public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect }
 public sealed class SpotifyException : Exception { public SpotifyError Error; public int RetryAfterSeconds; }
 public interface ITokenStore { string Load(); void Save(string json); void Clear(); }
 public sealed class SpotifyClient {
@@ -43,8 +43,9 @@ public sealed class SpotifyClient {
   public Task SaveAsync(string trackUri, CancellationToken ct);
 }
 ```
-- Auth: Authorization Code + PKCE (S256), no secret. Authorize https://accounts.spotify.com/authorize ; token POST https://accounts.spotify.com/api/token (form encoded). Loopback `http://127.0.0.1:{free port}/callback` with **TcpListener** bound to IPAddress.Loopback (not HttpListener). A callback with a wrong `state`, or any other path (favicon), is refused and the app keeps waiting; 5 minute timeout => Cancelled; answer the browser with a tiny UTF-8 HTML page saying it can be closed (Hebrew and English), HTML-encoding anything echoed. `error=access_denied` => Cancelled.
-- Scopes: user-read-playback-state user-read-currently-playing user-library-read user-library-modify
+- Auth: Authorization Code + PKCE (S256), no secret. Authorize https://accounts.spotify.com/authorize ; token POST https://accounts.spotify.com/api/token (form encoded). Loopback `http://127.0.0.1:43821/callback` (fixed, the user registers it; another port only if 43821 is taken, which Spotify allows with PKCE) with **TcpListener** bound to IPAddress.Loopback (not HttpListener). A callback with a wrong `state`, or any other path (favicon), is refused and the app keeps waiting; 5 minute timeout => Cancelled; answer the browser with a tiny UTF-8 HTML page saying it can be closed (Hebrew and English), HTML-encoding anything echoed. `error=access_denied` => Cancelled.
+- Scopes: user-read-playback-state user-read-currently-playing user-library-read user-library-modify user-modify-playback-state
+- POST https://api.spotify.com/v1/me/player/next ; PUT https://api.spotify.com/v1/me/player/play {"uris":[...]} -> 204. Used to jump to a song in the queue (SpotifyService.JumpAsync).
 - GET https://api.spotify.com/v1/me/player/queue -> currently_playing, queue[] (tracks: name, artists[].name, album.images[]; episodes: name, show.name, images[]). Smallest image with width >= 64, else first. Null/missing fields must not throw.
 - GET https://api.spotify.com/v1/me/library/contains?uris={escaped} -> [bool]
 - PUT https://api.spotify.com/v1/me/library?uris={escaped} -> 200, no body

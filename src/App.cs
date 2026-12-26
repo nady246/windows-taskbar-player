@@ -160,7 +160,7 @@ namespace TaskbarPlayer
                 return;
             }
             await Spotify.LikeAsync(delegate { return Media.Current; });
-            if (Spotify.LikeError != null && from != null && !flyout.IsVisible) OpenFlyout(from.State, false);        // say why it failed
+            if (Spotify.Notice != null && from != null && !flyout.IsVisible) OpenFlyout(from.State, false);        // say why it failed
         }
 
         public void Quit()
