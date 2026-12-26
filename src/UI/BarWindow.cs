@@ -20,7 +20,7 @@ namespace TaskbarPlayer
         readonly Button open, add, toggle, next, close;
         readonly Grid root;
         double height;
-        int entered;
+        int entered, pressed;
 
         public BarWindow(App app)
         {
@@ -46,8 +46,9 @@ namespace TaskbarPlayer
             add = Ui.Icon(Ui.Add, S.AddLiked, 28, 32, delegate { app.Like(this); });
             toggle = Ui.Icon(Ui.Pause, S.Pause, 30, 32, delegate { app.Media.Toggle(); });
             next = Ui.Icon(Ui.Next, S.Next, 30, 32, delegate { app.Media.Next(); });
-            close = Ui.Icon(Ui.Close, S.CloseApp, 18, 32, delegate { if (Environment.TickCount - entered > 250) app.Quit(); });     // a tap can't hit the X before it is seen
+            close = Ui.Icon(Ui.Close, S.CloseApp, 18, 32, delegate { if (pressed - entered > 250) app.Quit(); });     // a tap can't hit the X before it is seen
             close.FontSize = 8; close.Opacity = 0; close.IsHitTestVisible = false;
+            close.PreviewMouseLeftButtonDown += delegate { pressed = Environment.TickCount; };
             open.Focusable = add.Focusable = toggle.Focusable = next.Focusable = close.Focusable = false;
 
             root = new Grid();

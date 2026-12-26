@@ -50,7 +50,7 @@ namespace TaskbarPlayer
         volatile bool dirtyArt;
         bool dirty, running;
         string artKey;
-        DateTime shownSince;
+        DateTime shownSince, reconnected;
         HashSet<string> wasPlaying = new HashSet<string>();
 
         public MediaService(Dispatcher dispatcher)
@@ -80,7 +80,15 @@ namespace TaskbarPlayer
         void Reconnect()
         {
             manager = null; hooked.Clear(); session = null; Publish(null);
-            var ignored = ConnectAsync();
+            var ignored = ConnectLater();
+        }
+
+        async Task ConnectLater()
+        {
+            bool again = (DateTime.UtcNow - reconnected).TotalMinutes < 1;      // it keeps failing: ask less often
+            reconnected = DateTime.UtcNow;
+            await Task.Delay(again ? 10000 : 1500);
+            await ConnectAsync();
         }
 
         void Request(bool art)

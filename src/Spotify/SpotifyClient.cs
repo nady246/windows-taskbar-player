@@ -93,7 +93,11 @@ namespace TaskbarPlayer
                 { "grant_type", "authorization_code" }, { "code", code }, { "redirect_uri", redirect }, { "client_id", clientId }, { "code_verifier", verifier } };
             Tokens t = await RequestTokens(form, clientId, null, ct).ConfigureAwait(false);
             blockedUntil = DateTime.MinValue;
-            lock (gate) { store.Save(Serialize(t)); tokens = t; }
+            lock (gate)
+            {
+                if (ct.IsCancellationRequested) throw new SpotifyException(SpotifyError.Cancelled);      // cancelled or disconnected at the last moment
+                store.Save(Serialize(t)); tokens = t;
+            }
         }
 
         static TcpListener Listen()

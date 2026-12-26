@@ -45,6 +45,15 @@ class Live
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
     static void Front() { keybd_event(0x87, 0, 0, IntPtr.Zero); keybd_event(0x87, 0, 2, IntPtr.Zero); AllowSetForegroundWindow((int)pid); }
     static string Who() { uint p; IntPtr h = GetForegroundWindow(); GetWindowThreadProcessId(h, out p); return h + " " + (p == 0 ? "none" : Process.GetProcessById((int)p).ProcessName); }
+    // UI Automation itself moves the focus when it presses a button, so focus is checked with the real mouse (put back afterwards)
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out P p);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+    static void Mouse(IntPtr w, params string[] names)
+    {
+        var other = FindWindow("Shell_TrayWnd", null); Front(); SetForegroundWindow(other); Thread.Sleep(150);
+        var r = Find(w, names).Current.BoundingRectangle; P o; GetCursorPos(out o); SetCursorPos((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)); Thread.Sleep(60); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(30); mouse_event(4, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); SetCursorPos(o.X, o.Y);
+    }
     static string LogText() { using (var f = new StreamReader(new FileStream(Path.Combine(dir, "player.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))) return f.ReadToEnd(); }
     static void Shot(string name, int x, int y, int w, int h) { using (var b = new Bitmap(w, h)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, b.Size); b.Save(Path.Combine(shots, name)); } }
     static void ShotWindow(string name, IntPtr h) { R r; GetWindowRect(h, out r); Shot(name, r.L, r.T, r.Rt - r.L, r.B - r.T); }
@@ -67,7 +76,7 @@ class Live
         Click(bar, "Pause", "השהיה"); Ok(Until(delegate { return LogText().TrimEnd().EndsWith("Paused"); }, 3000), "pause reaches the player"); Ok(Until(delegate { return Find(bar, "Play", "הפעלה") != null; }, 3000), "button turns into play");
         Click(bar, "Play", "הפעלה"); Ok(Until(delegate { return Find(bar, "Pause", "השהיה") != null; }, 3000), "play again");
         Click(bar, "Next", "הבא"); Ok(Until(delegate { return LogText().Contains("item 1"); }, 3000), "next reaches the player"); Ok(Until(delegate { return Find(bar, "שיר שני") != null; }, 4000), "Hebrew title shown");
-        { uint fp; GetWindowThreadProcessId(GetForegroundWindow(), out fp); Ok(fp != pid, "clicks don't take focus (now in front: " + Who() + ")"); }; Thread.Sleep(400); ShotWindow("bar_hebrew.png", bar);
+        Mouse(bar, "Pause", "השהיה"); Ok(Until(delegate { return Find(bar, "Play", "הפעלה") != null; }, 3000), "a real mouse click works"); Mouse(bar, "Play", "הפעלה"); Until(delegate { return Find(bar, "Pause", "השהיה") != null; }, 3000); { uint fp; GetWindowThreadProcessId(GetForegroundWindow(), out fp); Ok(fp != pid, "a real mouse click doesn't take focus (now in front: " + Who() + ")"); }; Thread.Sleep(400); ShotWindow("bar_hebrew.png", bar);
 
         Front(); Click(bar, "שיר שני"); Ok(Until(delegate { return Panel() != IntPtr.Zero; }, 3000), "panel opens"); Thread.Sleep(600);
         IntPtr panel = Panel(); if (panel != IntPtr.Zero)
@@ -76,7 +85,7 @@ class Live
             var sl = AutomationElement.FromHandle(panel).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Slider)); Ok(sl != null, "position slider");
             Click(panel, "Next", "הבא"); Ok(Until(delegate { return LogText().Contains("item 2"); }, 3000), "next from the panel"); if (Panel() == IntPtr.Zero) Console.WriteLine("panel was closed, in front: " + Who()); Click(panel, "Previous", "הקודם"); Ok(Until(delegate { return LogText().TrimEnd().Split('\n').Count(delegate(string x) { return x == "item 1"; }) >= 2 || LogText().Contains("seek 0"); }, 3000), "previous from the panel");
             Click(panel, "Settings", "הגדרות"); Ok(Until(delegate { return Find(panel, "Start with Windows", "הפעלה עם Windows") != null; }, 2000), "settings page"); Thread.Sleep(400); ShotWindow("settings.png", panel);
-            Click(panel, "עברית", "English"); Thread.Sleep(900); panel = Panel(); Ok(panel != IntPtr.Zero && Until(delegate { return Find(panel, "הפעלה עם Windows") != null; }, 2000), "language switch"); if (panel != IntPtr.Zero) { ShotWindow("settings_he.png", panel); Click(panel, "חזרה"); Thread.Sleep(500); ShotWindow("panel_he.png", panel); Click(panel, "הגדרות"); Thread.Sleep(300); Click(panel, "English", "עברית"); Thread.Sleep(900); }
+            string other = Find(panel, "Start with Windows") != null ? "הפעלה עם Windows" : "Start with Windows"; Click(panel, "עברית", "English"); Thread.Sleep(900); panel = Panel(); Ok(panel != IntPtr.Zero && Until(delegate { return Find(panel, other) != null; }, 2000), "language switch"); if (panel != IntPtr.Zero) { ShotWindow("settings_he.png", panel); Click(panel, "חזרה", "Back"); Thread.Sleep(500); ShotWindow("panel_he.png", panel); Click(panel, "הגדרות", "Settings"); Thread.Sleep(300); Click(panel, "English", "עברית"); Thread.Sleep(900); }
             panel = Panel(); if (panel != IntPtr.Zero) for (int i = 0; i < 2; i++) { PostMessage(panel, 0x100, new IntPtr(0x1B), IntPtr.Zero); Thread.Sleep(250); }
             Ok(Until(delegate { return Panel() == IntPtr.Zero; }, 2000), "Esc closes the panel");
         }

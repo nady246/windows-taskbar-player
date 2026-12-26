@@ -104,7 +104,7 @@ namespace TaskbarPlayer
 
         /// <summary>
         /// Moves the player to a song the user picked in the queue, as Spotify itself does: the songs before it are skipped
-        /// and the playlist goes on after it. If the player ends up elsewhere, the song is started directly.
+        /// and the playlist goes on after it. If the player ends up elsewhere, or the song is far away, it is started directly.
         /// </summary>
         public async Task JumpAsync(QueueItem wanted, int position)
         {
@@ -117,20 +117,23 @@ namespace TaskbarPlayer
             {
                 QueueResult q = await client.GetQueueAsync(CancellationToken.None);       // the list on screen may be old
                 if (g != generation) return;
-                int at = Nearest(q.Items, wanted.Uri, position);
-                for (int i = 0; i <= at; i++) { await client.NextAsync(CancellationToken.None); if (g != generation) return; }
-                bool there = false;
-                for (int i = 0; at >= 0 && i < 4 && !there; i++)
+                bool there = q.Current != null && q.Current.Uri == wanted.Uri;           // it started by itself meanwhile
+                int at = there ? -1 : Nearest(q.Items, wanted.Uri, position);
+                if (at >= 0 && at < MaxSkips)
                 {
-                    await Task.Delay(Pause);
-                    QueueResult now = await client.GetQueueAsync(CancellationToken.None);
+                    try
+                    {
+                        for (int i = 0; i <= at; i++) { await client.NextAsync(CancellationToken.None); if (g != generation) return; }
+                        there = await Arrived(wanted.Uri, g);
+                    }
+                    catch (SpotifyException e) { if (e.Error != SpotifyError.Network) throw; }     // stuck on the way: start it directly
                     if (g != generation) return;
-                    there = now.Current != null && now.Current.Uri == wanted.Uri;
                 }
                 if (!there)
                 {
+                    if (!IsTrack(wanted.Uri)) throw new SpotifyException(SpotifyError.Unknown);     // only songs can be started directly
                     var uris = new List<string> { wanted.Uri };
-                    for (int i = at + 1; at >= 0 && i < q.Items.Count; i++) if (!string.IsNullOrEmpty(q.Items[i].Uri)) uris.Add(q.Items[i].Uri);
+                    for (int i = at + 1; i < q.Items.Count; i++) if (IsTrack(q.Items[i].Uri)) uris.Add(q.Items[i].Uri);
                     await client.PlayAsync(uris, CancellationToken.None);
                 }
             }
@@ -141,6 +144,23 @@ namespace TaskbarPlayer
             await RefreshAsync();
             if (g == generation) { Notice = failed; Raise(); }
         }
+
+        /// <summary>Two looks in a row must agree, because an old answer can show the song in passing.</summary>
+        async Task<bool> Arrived(string uri, int g)
+        {
+            int agree = 0;
+            for (int i = 0; i < 5 && agree < 2; i++)
+            {
+                await Task.Delay(Pause);
+                QueueResult now = await client.GetQueueAsync(CancellationToken.None);
+                if (g != generation) return false;
+                agree = now.Current != null && now.Current.Uri == uri ? agree + 1 : 0;
+            }
+            return agree == 2;
+        }
+
+        const int MaxSkips = 10;               // further than this would be a burst of requests
+        static bool IsTrack(string uri) { return uri != null && uri.StartsWith("spotify:track:", StringComparison.Ordinal); }
 
         public int Pause = 700;                // ms between looks at the player; shorter in tests
 
@@ -157,18 +177,21 @@ namespace TaskbarPlayer
             if (Connecting) return;
             connecting = new CancellationTokenSource(); Error = null; Notice = null; Raise();
             try { await client.ConnectAsync(clientId, App.OpenUrl, connecting.Token); }
-            catch (SpotifyException e) { Error = e; }
-            catch (Exception e) { Log.Write("spotify connect", e); Error = new SpotifyException { Error = SpotifyError.Unknown }; }
+            catch (SpotifyException e) { ConnectFailed(e); }
+            catch (Exception e) { Log.Write("spotify connect", e); ConnectFailed(new SpotifyException(SpotifyError.Unknown)); }
             finally { connecting.Dispose(); connecting = null; }
             Raise();
-            if (IsConnected && Error == null) await RefreshAsync();
+            if (IsConnected && Error == null && Notice == null) await RefreshAsync();
         }
+
+        /// <summary>A failed second approval must not hide a queue that still works.</summary>
+        void ConnectFailed(SpotifyException e) { if (IsConnected) Notice = e; else Error = e; }
 
         public void CancelConnect() { if (connecting != null) connecting.Cancel(); }
 
         public void Disconnect()
         {
-            generation++; client.Disconnect(); Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
+            generation++; CancelConnect(); client.Disconnect(); Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
         }
     }
 }

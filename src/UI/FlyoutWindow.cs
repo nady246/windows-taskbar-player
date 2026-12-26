@@ -20,7 +20,7 @@ namespace TaskbarPlayer
 
         readonly App app;
         readonly IntPtr handle;
-        readonly DispatcherTimer clock;
+        readonly DispatcherTimer clock, keySeek;
         readonly Dictionary<string, BitmapImage> covers = new Dictionary<string, BitmapImage>();
         readonly StackPanel main = new StackPanel(), settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
         readonly Border art; readonly TextBlock title, artist, source, elapsed, total, startupNote;
@@ -28,7 +28,7 @@ namespace TaskbarPlayer
         readonly ScrollViewer scroll, settingsScroll;
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         IntPtr previous; int openedAt;
-        TaskbarState anchor; bool seeking, filling; string listsKey, playersKey, spotifyKey; string typedId;
+        TaskbarState anchor; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey; string typedId;
 
         public bool ShowsSettings { get { return settingsScroll.Visibility == Visibility.Visible; } }
 
@@ -55,6 +55,9 @@ namespace TaskbarPlayer
             head.Children.Add(art); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
             main.Children.Add(head);
 
+            keySeek = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            keySeek.Tick += delegate { CommitSeek(); };
+
             // position (always left to right, like every player)
             seek = new Slider { Style = Ui.Style("Seek"), Margin = new Thickness(8, 0, 8, 0), SmallChange = 5, LargeChange = 15 };
             System.Windows.Automation.AutomationProperties.SetName(seek, S.Seek);
@@ -63,14 +66,15 @@ namespace TaskbarPlayer
             seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); seekRow.ColumnDefinitions.Add(new ColumnDefinition()); seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Grid.SetColumn(seek, 1); Grid.SetColumn(total, 2); elapsed.VerticalAlignment = total.VerticalAlignment = VerticalAlignment.Center;
             seekRow.Children.Add(elapsed); seekRow.Children.Add(seek); seekRow.Children.Add(total);
-            seek.PreviewMouseLeftButtonDown += delegate { seeking = true; };
+            seek.PreviewMouseLeftButtonDown += delegate { seeking = dragging = true; keySeek.Stop(); };
             seek.PreviewMouseLeftButtonUp += delegate { CommitSeek(); };
             seek.LostMouseCapture += delegate { if (seeking && Mouse.LeftButton == MouseButtonState.Released) CommitSeek(); };
             seek.ValueChanged += delegate
             {
                 if (filling) return;
                 elapsed.Text = Clock(TimeSpan.FromSeconds(seek.Value));
-                if (!seeking) { seeking = true; CommitSeek(); }        // keyboard or screen reader
+                if (dragging) return;
+                seeking = true; keySeek.Stop(); keySeek.Start();       // keyboard or screen reader: seek once, when it stops changing
             };
             main.Children.Add(seekRow);
 
@@ -144,7 +148,7 @@ namespace TaskbarPlayer
         public void CloseIt()
         {
             if (!IsVisible) return;
-            clock.Stop(); seeking = false;
+            clock.Stop(); keySeek.Stop(); seeking = dragging = false;
             // give the keyboard back to the program that had it, or Windows hands it to the player on the taskbar
             IntPtr to = previous != IntPtr.Zero && Native.IsWindowVisible(previous) ? previous : Native.FindWindow("Shell_TrayWnd", null);
             if (Native.GetForegroundWindow() == handle) Native.SetForegroundWindow(to);
@@ -231,6 +235,7 @@ namespace TaskbarPlayer
 
         void CommitSeek()
         {
+            keySeek.Stop(); dragging = false;
             if (!seeking) return;
             seeking = false;
             NowPlaying n = app.Media.Current; if (n == null || !n.CanSeek) return;
