@@ -13,6 +13,8 @@ class FakePlayer
             var b = new byte[n]; for (int i = 0; i < n; i++) b[i] = 128; w.Write(b);
         }
         var list = new MediaPlaybackList(); string[,] t = { { "First Song", "The Testers" }, { "שיר שני עם שם ארוך במיוחד שלא נכנס בשורה", "להקת הבדיקה, אורחת" }, { "Third", "" } };
+        string own = Path.Combine(dir, "tracks.txt");          // optional: three lines of title|artist
+        if (File.Exists(own)) { var l = File.ReadAllLines(own); for (int i = 0; i < 3; i++) { t[i, 0] = l[i].Split('|')[0]; t[i, 1] = l[i].Split('|')[1]; } }
         for (int i = 0; i < 3; i++)
         {
             var item = new MediaPlaybackItem(MediaSource.CreateFromStorageFile(await StorageFile.GetFileFromPathAsync(wav)));
