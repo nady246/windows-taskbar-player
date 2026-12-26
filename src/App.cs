@@ -41,7 +41,7 @@ namespace TaskbarPlayer
             using (var mutex = new Mutex(true, @"Local\TaskbarPlayer.Single", out first))
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\TaskbarPlayer.Show"))
             {
-                if (!first) { if (!AutoStart.LaunchedByWindows) show.Set(); return 0; }      // the running one opens its panel
+                if (!first) { if (!AutoStart.LaunchedByWindows) { Native.AllowSetForegroundWindow(-1); show.Set(); } return 0; }      // the running one opens its panel
                 AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { var x = e.ExceptionObject as Exception; if (x != null) Log.Write("fatal", x); };
                 var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.DispatcherUnhandledException += delegate(object o, DispatcherUnhandledExceptionEventArgs e) { Log.Write("ui", e.Exception); e.Handled = true; };
@@ -61,6 +61,7 @@ namespace TaskbarPlayer
             flyout = new FlyoutWindow(this);
             watcher = new TaskbarWatcher();
             watcher.Changed += delegate(List<TaskbarState> s) { Dispatcher.BeginInvoke(new Action(delegate { states = s; Arrange(); if (byUser && !Settings.Welcomed && states.Count > 0) Welcome(); })); };
+            watcher.ForegroundChanged += delegate { flyout.ForegroundMoved(); };
             watcher.EnsureHooks(); watcher.Start();
 
             spotifyDelay = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };     // Spotify's server lags behind the player
@@ -85,7 +86,7 @@ namespace TaskbarPlayer
             string key = Media.Current == null ? null : Media.Current.Key;
             if (key != lastKey)
             {
-                lastKey = key;
+                lastKey = key; Spotify.TrackChanged();
                 if (Spotify.IsConnected && Media.Current != null && Media.Current.IsSpotify) { spotifyDelay.Stop(); spotifyDelay.Start(); }
                 if (Settings.HideWhenIdle) Arrange();
             }
@@ -159,7 +160,7 @@ namespace TaskbarPlayer
                 return;
             }
             await Spotify.LikeAsync(delegate { return Media.Current; });
-            if (Spotify.Error != null && from != null) OpenFlyout(from.State, false);        // say why it failed
+            if (Spotify.LikeError != null && from != null && !flyout.IsVisible) OpenFlyout(from.State, false);        // say why it failed
         }
 
         public void Quit()

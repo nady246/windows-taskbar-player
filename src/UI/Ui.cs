@@ -14,7 +14,7 @@ namespace TaskbarPlayer
     static class Ui
     {
         public const string Play = "\uE768", Pause = "\uE769", Next = "\uE893", Previous = "\uE892", Add = "\uE710", Check = "\uE73E",
-            Close = "\uE8BB", Gear = "\uE713", Note = "\uE8D6", Back = "\uE72B";
+            Close = "\uE8BB", Gear = "\uE713", Note = "\uE8D6", Back = "\uE72B", Forward = "\uE72A";
 
         public static void LoadStyles(Application app)
         {

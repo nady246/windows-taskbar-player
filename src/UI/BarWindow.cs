@@ -19,8 +19,8 @@ namespace TaskbarPlayer
         readonly StackPanel texts;
         readonly Button open, add, toggle, next, close;
         readonly Grid root;
-        RectI placed;
         double height;
+        int entered;
 
         public BarWindow(App app)
         {
@@ -46,8 +46,9 @@ namespace TaskbarPlayer
             add = Ui.Icon(Ui.Add, S.AddLiked, 28, 32, delegate { app.Like(this); });
             toggle = Ui.Icon(Ui.Pause, S.Pause, 30, 32, delegate { app.Media.Toggle(); });
             next = Ui.Icon(Ui.Next, S.Next, 30, 32, delegate { app.Media.Next(); });
-            close = Ui.Icon(Ui.Close, S.CloseApp, 18, 32, delegate { app.Quit(); });
-            close.FontSize = 8; close.Opacity = 0;
+            close = Ui.Icon(Ui.Close, S.CloseApp, 18, 32, delegate { if (Environment.TickCount - entered > 250) app.Quit(); });     // a tap can't hit the X before it is seen
+            close.FontSize = 8; close.Opacity = 0; close.IsHitTestVisible = false;
+            open.Focusable = add.Focusable = toggle.Focusable = next.Focusable = close.Focusable = false;
 
             root = new Grid();
             root.ColumnDefinitions.Add(new ColumnDefinition());
@@ -57,8 +58,8 @@ namespace TaskbarPlayer
             root.Children.Add(back); root.Children.Add(open); foreach (UIElement e in right) root.Children.Add(e);
             Content = root;
 
-            MouseEnter += delegate { back.SetResourceReference(Border.BackgroundProperty, "Hover"); close.Opacity = 1; };
-            MouseLeave += delegate { back.SetResourceReference(Border.BackgroundProperty, "Clear"); close.Opacity = 0; };
+            MouseEnter += delegate { back.SetResourceReference(Border.BackgroundProperty, "Hover"); close.Opacity = 1; close.IsHitTestVisible = true; entered = Environment.TickCount; };
+            MouseLeave += delegate { back.SetResourceReference(Border.BackgroundProperty, "Clear"); close.Opacity = 0; close.IsHitTestVisible = false; };
             MouseRightButtonUp += delegate { app.ToggleFlyout(this, true); };
 
             var helper = new WindowInteropHelper(this);
@@ -92,13 +93,11 @@ namespace TaskbarPlayer
             texts.Visibility = close.Visibility = m == BarMode.Full ? Visibility.Visible : Visibility.Collapsed;
             toggle.Visibility = next.Visibility = m == BarMode.Mini ? Visibility.Collapsed : Visibility.Visible;
             Update();
-            if (!IsVisible) { placed = new RectI(); Show(); }
-            if (!placed.Same(r))
+            if (!IsVisible) Show();
+            for (int i = 0; i < 2; i++)               // the first move may change the DPI, which resizes the window
             {
-                Move(r);
                 RectI real; Native.GetWindowRect(Handle, out real);
-                if (!real.Same(r)) Move(r);           // the first move may change the DPI, which resizes the window
-                placed = r;
+                if (!real.Same(r)) Move(r);
             }
         }
 

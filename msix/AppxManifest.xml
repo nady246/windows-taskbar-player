@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap3 desktop rescap">
+  <!-- Identity: Partner Center > TASKBAR PLAYER by Nadav > Product identity (2026-12-26). build_msix.ps1 fills in the version. -->
+  <Identity Name="NadavElmakias.TASKBARPLAYERbyNadav" Publisher="CN=C6C15DE4-FC7B-4325-87D7-96171C7A7A3D" Version="0.0.0.0" ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>TASKBAR PLAYER by Nadav</DisplayName>
+    <PublisherDisplayName>Nadav Elmakias</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="he-IL" />
+    <Resource Language="en-US" />
+  </Resources>
+  <Applications>
+    <Application Id="TaskbarPlayer" Executable="TaskbarPlayer.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="TASKBAR PLAYER" Description="What is playing now, on the taskbar beside the Start button." BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="TaskbarPlayer.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="TaskbarPlayer.exe" /></uap3:AppExecutionAlias>
+        </uap3:Extension>
+        <desktop:Extension Category="windows.startupTask" Executable="TaskbarPlayer.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="TaskbarPlayerStartup" Enabled="false" DisplayName="TASKBAR PLAYER" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

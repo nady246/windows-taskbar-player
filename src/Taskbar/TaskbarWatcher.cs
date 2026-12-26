@@ -32,11 +32,13 @@ namespace TaskbarPlayer
 
         /// <summary>Raised on the watcher thread when something changed.</summary>
         public event Action<List<TaskbarState>> Changed;
+        /// <summary>Another window came to the front. Raised on the UI thread.</summary>
+        public event Action ForegroundChanged;
 
         sealed class Tracked
         {
             public IntPtr Hwnd; public AutomationElement Start; public RectI StartRect, BarRect; public uint Dpi;
-            public TaskbarSnapshot Snapshot; public int ScannedAt;
+            public TaskbarSnapshot Snapshot; public int ScannedAt; public bool Covered;
         }
 
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -47,6 +49,7 @@ namespace TaskbarPlayer
         List<TaskbarState> lastSent = new List<TaskbarState>();
         volatile Dictionary<IntPtr, IntPtr> barOf = new Dictionary<IntPtr, IntPtr>();   // taskbar -> our window
         volatile bool stop, rescan;
+        bool misplaced;                      // one of our windows is not where it should be
         uint hookedPid;
         Thread thread;
 
@@ -80,6 +83,7 @@ namespace TaskbarPlayer
 
         void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
+            if (ev == 3) { var f = ForegroundChanged; if (f != null) f(); }
             if (ev == 3 || (hwnd != IntPtr.Zero && barOf.ContainsKey(hwnd))) wake.Set();
         }
 
@@ -97,7 +101,7 @@ namespace TaskbarPlayer
 
         void Tick()
         {
-            bool force = rescan; rescan = false;
+            bool force = rescan; rescan = false; misplaced = false;
             var now = new List<TaskbarState>();
             var alive = new HashSet<IntPtr>();
             IntPtr main = Native.FindWindow("Shell_TrayWnd", null);
@@ -107,7 +111,7 @@ namespace TaskbarPlayer
                 if (alive.Add(h)) Add(now, h, false, force); else break;
             foreach (IntPtr k in new List<IntPtr>(tracked.Keys)) if (!alive.Contains(k)) tracked.Remove(k);
 
-            bool same = now.Count == lastSent.Count;
+            bool same = !misplaced && now.Count == lastSent.Count;
             for (int i = 0; same && i < now.Count; i++) same = now[i].Same(lastSent[i]);
             if (same) return;
             lastSent = now;
@@ -127,7 +131,9 @@ namespace TaskbarPlayer
                 || unchecked(Environment.TickCount - t.ScannedAt) > FullScanMs || !StartUnmoved(t);
             if (scan)
             {
-                TaskbarSnapshot s = Scan(t, bar);
+                TaskbarSnapshot s = null;
+                try { s = Scan(t, bar); }
+                catch (Exception e) { Log.Write("taskbar scan", e); }     // one taskbar must not stop the others
                 if (s != null) t.Snapshot = s;
                 else if (t.Snapshot == null) return;          // explorer still starting
                 t.Dpi = dpi; t.BarRect = bar; t.ScannedAt = Environment.TickCount;
@@ -135,11 +141,14 @@ namespace TaskbarPlayer
             t.Snapshot.Bar = bar; t.Snapshot.Monitor = mi.rcMonitor; t.Snapshot.Scale = dpi / 96.0;
 
             bool raise;
-            bool covered = IsCovered(hwnd, mi.rcMonitor, out raise);
+            bool covered = t.Covered = IsCovered(hwnd, mi.rcMonitor, t.Covered, out raise);
             var state = new TaskbarState { Taskbar = hwnd, Primary = primary, Scale = dpi / 96.0, Covered = covered, Placement = Layout.Compute(t.Snapshot) };
             list.Add(state);
             IntPtr mine;
-            if (raise && state.Visible && barOf.TryGetValue(hwnd, out mine) && mine != IntPtr.Zero)
+            if (!state.Visible || !barOf.TryGetValue(hwnd, out mine) || !Native.IsWindowVisible(mine)) return;
+            RectI at;       // Windows itself may move or resize the player when monitors or scaling change
+            if (Native.GetWindowRect(mine, out at) && !at.Same(state.Placement.Rect)) misplaced = true;
+            if (raise)
                 Native.SetWindowPos(mine, Native.TOPMOST, 0, 0, 0, 0,
                     Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNC);
         }
@@ -197,7 +206,7 @@ namespace TaskbarPlayer
         /// Walks the windows from the top down to the taskbar. Windows drops the taskbar behind a full-screen
         /// window, so one that fills the monitor and comes first means the taskbar can't be seen.
         /// </summary>
-        bool IsCovered(IntPtr taskbar, RectI mon, out bool raise)
+        bool IsCovered(IntPtr taskbar, RectI mon, bool before, out bool raise)
         {
             IntPtr mine; barOf.TryGetValue(taskbar, out mine);
             bool sawMine = false; raise = false;
@@ -213,10 +222,10 @@ namespace TaskbarPlayer
                 long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE).ToInt64();
                 if ((ex & (Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE)) != 0) continue;   // overlays (GPU, screen filters)
                 uint pid = Native.PidOf(h);
-                if (pid == shell || pid == ownPid || Native.IsCloaked(h)) continue;
+                if (pid == shell || pid == ownPid || Native.IsCloaked(h) || Native.ClassOf(h) == "Windows.UI.Core.CoreWindow") continue;   // Start, Search
                 return true;
             }
-            return false;
+            return before;           // a window closed under the walk: decide again on the next tick
         }
 
         public void Dispose() { stop = true; wake.Set(); Unhook(); }

@@ -42,6 +42,8 @@ namespace TaskbarPlayer
             void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
         }
 
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
+
         public const int GWL_EXSTYLE = -20;
         public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
         public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_ASYNC = 0x4000, SWP_NOOWNERZORDER = 0x200;

@@ -39,7 +39,7 @@ TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliat
 2. windows 11 now playing
 3. taskbar music controls
 4. media overlay taskbar
-5. spotify taskbar queue
+5. song title on taskbar
 6. currently playing widget
 7. compact audio controller
 
@@ -82,7 +82,7 @@ TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת 
 2. שליטה במדיה windows 11
 3. תצוגת שיר מתנגן
 4. סרגל מוזיקה windows
-5. תור spotify שורת משימות
+5. שם השיר בשורת המשימות
 6. פקדי שמע קומפקטיים
 7. מה מתנגן עכשיו
 

@@ -16,7 +16,10 @@ if (Test-Path out\selftest.txt) { Remove-Item out\selftest.txt }
 $p = Start-Process out\TaskbarPlayer.exe -ArgumentList '--selftest','out\selftest.txt' -PassThru; if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'self test hung' }
 $r = Get-Content out\selftest.txt -Raw; "self test: $r"; if ($r -notlike 'OK*') { throw 'self test failed' }
 if ($Test) {
-  & "$fw\csc.exe" /nologo /codepage:65001 /out:out\tests.exe "/r:$fw\System.Net.Http.dll" "/r:$fw\System.Web.Extensions.dll" src\Core\Layout.cs src\Core\SessionPicker.cs src\Spotify\SpotifyClient.cs (Get-ChildItem tests\*.cs | ForEach-Object FullName)
+  & "$fw\csc.exe" /nologo /codepage:65001 /out:out\tests.exe "/r:$fw\System.Net.Http.dll" "/r:$fw\System.Web.Extensions.dll" src\Core\Layout.cs src\Core\SessionPicker.cs src\Spotify\SpotifyClient.cs (Get-ChildItem tests\*.cs -Exclude ServiceTests.cs | ForEach-Object FullName)
   if ($LASTEXITCODE) { throw 'tests did not compile' }
+  & "$fw\csc.exe" /nologo /nowarn:1701,1702 /codepage:65001 /out:out\service-tests.exe /r:out\TaskbarPlayer.exe $refs tests\ServiceTests.cs tests\T.cs
+  if ($LASTEXITCODE) { throw 'service tests did not compile' }
   & out\tests.exe; if ($LASTEXITCODE) { throw 'tests failed' }
+  & out\service-tests.exe; if ($LASTEXITCODE) { throw 'service tests failed' }
 }

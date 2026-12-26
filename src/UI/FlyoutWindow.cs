@@ -25,12 +25,12 @@ namespace TaskbarPlayer
         readonly StackPanel main = new StackPanel(), settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
         readonly Border art; readonly TextBlock title, artist, source, elapsed, total, startupNote;
         readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
-        readonly ScrollViewer scroll;
+        readonly ScrollViewer scroll, settingsScroll;
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-        IntPtr previous;
+        IntPtr previous; int openedAt;
         TaskbarState anchor; bool seeking, filling; string listsKey, playersKey, spotifyKey; string typedId;
 
-        public bool ShowsSettings { get { return settings.Visibility == Visibility.Visible; } }
+        public bool ShowsSettings { get { return settingsScroll.Visibility == Visibility.Visible; } }
 
         public FlyoutWindow(App app)
         {
@@ -66,9 +66,12 @@ namespace TaskbarPlayer
             seek.PreviewMouseLeftButtonDown += delegate { seeking = true; };
             seek.PreviewMouseLeftButtonUp += delegate { CommitSeek(); };
             seek.LostMouseCapture += delegate { if (seeking && Mouse.LeftButton == MouseButtonState.Released) CommitSeek(); };
-            seek.PreviewKeyUp += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Left || e.Key == Key.Right) CommitSeek(); };
-            seek.PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Left || e.Key == Key.Right) seeking = true; };
-            seek.ValueChanged += delegate { if (!filling) elapsed.Text = Clock(TimeSpan.FromSeconds(seek.Value)); };
+            seek.ValueChanged += delegate
+            {
+                if (filling) return;
+                elapsed.Text = Clock(TimeSpan.FromSeconds(seek.Value));
+                if (!seeking) { seeking = true; CommitSeek(); }        // keyboard or screen reader
+            };
             main.Children.Add(seekRow);
 
             prev = Ui.Icon(Ui.Previous, S.Previous, 40, 40, delegate { app.Media.Previous(); });
@@ -84,8 +87,7 @@ namespace TaskbarPlayer
 
             // settings
             var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-            bar.Children.Add(Ui.Icon(Ui.Back, S.Back, 34, 34, delegate { ShowPage(false); }));
-            ((Button)bar.Children[0]).FlowDirection = FlowDirection;              // the arrow points the way the text reads
+            bar.Children.Add(Ui.Icon(S.He ? Ui.Forward : Ui.Back, S.Back, 34, 34, delegate { ShowPage(false); }));     // in Hebrew "back" points right
             var head2 = Ui.Text(15, true, false); head2.Text = S.SettingsTitle; head2.VerticalAlignment = VerticalAlignment.Center; head2.Margin = new Thickness(6, 0, 0, 0);
             bar.Children.Add(head2); settings.Children.Add(bar);
             startup = Toggle(S.Startup, false, null);
@@ -101,9 +103,9 @@ namespace TaskbarPlayer
             last.Children.Add(Wide(S.OtherLanguage, delegate { app.SwitchLanguage(); }));
             var about = Ui.Text(11, false, true); about.TextWrapping = TextWrapping.Wrap; about.Margin = new Thickness(0, 8, 0, 0);
             about.Text = "TASKBAR PLAYER " + App.Version + ". " + S.Unofficial; settings.Children.Add(about);
-            settings.Visibility = Visibility.Collapsed;
+            settingsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = settings, Focusable = false, Visibility = Visibility.Collapsed };
 
-            var pages = new Grid { Margin = new Thickness(16) }; pages.Children.Add(main); pages.Children.Add(settings);
+            var pages = new Grid { Margin = new Thickness(16) }; pages.Children.Add(main); pages.Children.Add(settingsScroll);
             Content = pages;
 
             handle = new WindowInteropHelper(this).EnsureHandle();
@@ -130,7 +132,13 @@ namespace TaskbarPlayer
             // onto the right monitor first, so that sizes are measured with its DPI
             Native.SetWindowPos(handle, Native.TOPMOST, r.Left, r.Top - 10, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             Show(); UpdateLayout(); Place(); Activate(); Native.SetForegroundWindow(handle);
-            clock.Start();
+            clock.Start(); openedAt = Environment.TickCount;
+        }
+
+        /// <summary>Closes the panel when the user goes elsewhere, even if Windows never gave it the focus.</summary>
+        public void ForegroundMoved()
+        {
+            if (IsVisible && unchecked(Environment.TickCount - openedAt) > 400 && Native.PidOf(Native.GetForegroundWindow()) != ownPid) CloseIt();
         }
 
         public void CloseIt()
@@ -138,8 +146,10 @@ namespace TaskbarPlayer
             if (!IsVisible) return;
             clock.Stop(); seeking = false;
             // give the keyboard back to the program that had it, or Windows hands it to the player on the taskbar
-            if (Native.GetForegroundWindow() == handle && previous != IntPtr.Zero && Native.IsWindowVisible(previous)) Native.SetForegroundWindow(previous);
-            Hide();
+            IntPtr to = previous != IntPtr.Zero && Native.IsWindowVisible(previous) ? previous : Native.FindWindow("Shell_TrayWnd", null);
+            if (Native.GetForegroundWindow() == handle) Native.SetForegroundWindow(to);
+            if (IsVisible) Hide();
+            if (Native.PidOf(Native.GetForegroundWindow()) == ownPid) Native.SetForegroundWindow(to);
         }
 
         static RectI Work(IntPtr taskbar)
@@ -155,7 +165,7 @@ namespace TaskbarPlayer
             RectI work = Work(anchor.Taskbar), bar = anchor.Placement.Rect, me;
             double scale = anchor.Scale; int gap = (int)Math.Round(12 * scale);
             double max = (work.Height - 2 * gap) / scale;
-            if (MaxHeight != max) { MaxHeight = max; scroll.MaxHeight = Math.Max(80, Math.Min(300, max - 230)); }
+            if (MaxHeight != max) { MaxHeight = max; scroll.MaxHeight = Math.Max(80, Math.Min(300, max - 230)); settingsScroll.MaxHeight = Math.Max(80, max - 34); }
             Native.GetWindowRect(handle, out me);
             bool hidden = anchor.Placement.Mode == BarMode.Hidden;
             int x = hidden ? work.Left + gap : bar.Left + bar.Width / 2 - me.Width / 2;
@@ -169,7 +179,7 @@ namespace TaskbarPlayer
         public async void ShowPage(bool toSettings)
         {
             main.Visibility = toSettings ? Visibility.Collapsed : Visibility.Visible;
-            settings.Visibility = toSettings ? Visibility.Visible : Visibility.Collapsed;
+            settingsScroll.Visibility = toSettings ? Visibility.Visible : Visibility.Collapsed;
             if (toSettings) ShowStartup(await AutoStart.GetAsync());
         }
 
@@ -251,7 +261,7 @@ namespace TaskbarPlayer
         {
             var sp = app.Spotify; NowPlaying n = app.Media.Current;
             bool spotify = n != null && n.IsSpotify;
-            string key = spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            string key = (sp.LikeError == null ? "" : sp.LikeError.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
             if (sp.Queue != null) foreach (var q in sp.Queue) key += "|" + q.Uri;
             foreach (var h in app.Media.History) key += "|" + h.Title + (h.Art == null);
             if (key == listsKey) return; listsKey = key;
@@ -259,6 +269,7 @@ namespace TaskbarPlayer
 
             if (spotify)
             {
+                if (sp.LikeError != null) lists.Children.Add(Para(S.Error(sp.LikeError)));
                 lists.Children.Add(Heading(S.UpNext));
                 if (!sp.IsConnected)
                 {
@@ -268,13 +279,27 @@ namespace TaskbarPlayer
                 else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
                 else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));
                 else if (sp.Queue.Count == 0) lists.Children.Add(Para(S.QueueEmpty));
-                else foreach (var q in sp.Queue) lists.Children.Add(Row(q.Title, q.Artist, Cover(q.ImageUrl)));
+                else
+                {
+                    foreach (var q in sp.Queue) lists.Children.Add(Link(Row(q.Title, q.Artist, Cover(q.ImageUrl)), q));
+                    lists.Children.Add(Wide(S.OpenSpotify, delegate { App.OpenUrl("spotify:"); }));
+                }
             }
             if (app.Media.History.Count > 0)
             {
                 lists.Children.Add(Heading(S.Recent));
                 foreach (var h in app.Media.History) lists.Children.Add(Row(h.Title, h.Artist, h.Art));
             }
+        }
+
+        /// <summary>A song in the queue opens its page in Spotify.</summary>
+        static UIElement Link(UIElement row, QueueItem q)
+        {
+            if (q.Uri == null || !System.Text.RegularExpressions.Regex.IsMatch(q.Uri, "^spotify:(track|episode):[0-9A-Za-z]+$")) return row;
+            var b = new Button { Style = Ui.Style("Btn"), Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Ui.Name(b, q.Title + (string.IsNullOrEmpty(q.Artist) ? "" : " – " + q.Artist));
+            b.Click += delegate { App.OpenUrl(q.Uri); };
+            return b;
         }
 
         BitmapImage Cover(string url)

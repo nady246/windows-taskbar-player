@@ -50,6 +50,7 @@ namespace TaskbarPlayer
         volatile bool dirtyArt;
         bool dirty, running;
         string artKey;
+        HashSet<string> wasPlaying = new HashSet<string>();
 
         public MediaService(Dispatcher dispatcher)
         {
@@ -59,7 +60,9 @@ namespace TaskbarPlayer
             poll = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, delegate { Request(false); }, ui);
         }
 
-        public async Task StartAsync()
+        public async Task StartAsync() { await ConnectAsync(); poll.Start(); }
+
+        async Task ConnectAsync()
         {
             for (int i = 0; manager == null; i++)
             {
@@ -69,8 +72,14 @@ namespace TaskbarPlayer
             }
             manager.SessionsChanged += delegate { Request(true); };
             manager.CurrentSessionChanged += delegate { Request(false); };
-            poll.Start();
             Request(true);
+        }
+
+        /// <summary>The Windows media service restarted: forget everything that belonged to it and ask again.</summary>
+        void Reconnect()
+        {
+            manager = null; hooked.Clear(); session = null; Publish(null);
+            var ignored = ConnectAsync();
         }
 
         void Request(bool art)
@@ -86,7 +95,7 @@ namespace TaskbarPlayer
             running = true;
             try
             {
-                while (dirty) { dirty = false; await RefreshAsync(); }
+                while (dirty && manager != null) { dirty = false; await RefreshAsync(); }
             }
             catch (Exception e) { Log.Write("media", e); }
             finally { running = false; }
@@ -117,10 +126,12 @@ namespace TaskbarPlayer
         async Task RefreshAsync()
         {
             bool wantArt = dirtyArt; dirtyArt = false;
-            var all = manager.GetSessions();
+            IReadOnlyList<GlobalSystemMediaTransportControlsSession> all; string systemId = null;
+            try { all = manager.GetSessions(); }
+            catch (Exception e) { Log.Write("media service", e); Reconnect(); return; }
             Hook(all);
-            var system = manager.GetCurrentSession();
-            string systemId = system == null ? null : system.SourceAppUserModelId;
+            try { var system = manager.GetCurrentSession(); if (system != null) systemId = system.SourceAppUserModelId; }
+            catch (Exception) { }              // the current player closed while we looked
             var infos = new List<SessionInfo>(); var live = new List<GlobalSystemMediaTransportControlsSession>();
             var players = new List<KeyValuePair<string, string>>();
             foreach (var s in all)
@@ -136,6 +147,7 @@ namespace TaskbarPlayer
                 }
                 catch (Exception) { }          // closed while we looked
             }
+            Unpin(infos);
             int pick = SessionPicker.Pick(infos, Current == null ? null : Current.AppId, PinnedId);
             Players = players;
             if (pick < 0) { session = null; Publish(null); return; }
@@ -160,6 +172,21 @@ namespace TaskbarPlayer
                 artKey = n.Key;
             }
             Publish(n);
+        }
+
+        /// <summary>A chosen player stays until it closes, or until it is quiet and another one starts.</summary>
+        void Unpin(List<SessionInfo> infos)
+        {
+            var playing = new HashSet<string>(); bool exists = false, started = false;
+            foreach (SessionInfo i in infos)
+            {
+                if (i.Id == PinnedId) exists = true;
+                if (!i.Playing) continue;
+                playing.Add(i.Id);
+                if (i.Id != PinnedId && !wasPlaying.Contains(i.Id)) started = true;
+            }
+            if (PinnedId != null && (!exists || (started && !playing.Contains(PinnedId)))) PinnedId = null;
+            wasPlaying = playing;
         }
 
         NowPlaying Read(GlobalSystemMediaTransportControlsSession s, string id, GlobalSystemMediaTransportControlsSessionMediaProperties p)

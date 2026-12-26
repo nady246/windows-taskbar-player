@@ -1,3 +1,4 @@
 out/
 msix/layout/
 *.msix
+test-install/

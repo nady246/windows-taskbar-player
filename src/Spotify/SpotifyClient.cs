@@ -15,7 +15,7 @@ namespace TaskbarPlayer
 {
     public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
     public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
-    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown }
+    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch }
 
     public sealed class SpotifyException : Exception
     {
@@ -37,6 +37,7 @@ namespace TaskbarPlayer
 
         readonly ITokenStore store; readonly HttpClient http; readonly Func<DateTime> now;
         readonly SemaphoreSlim refreshing = new SemaphoreSlim(1, 1);
+        readonly object gate = new object();      // tokens in memory and in the store change together
         volatile Tokens tokens;
         DateTime blockedUntil = DateTime.MinValue;
 
@@ -49,7 +50,7 @@ namespace TaskbarPlayer
 
         public bool IsConnected { get { return tokens != null; } }
 
-        public void Disconnect() { tokens = null; store.Clear(); }
+        public void Disconnect() { lock (gate) { tokens = null; store.Clear(); } }
 
         // ---- sign-in ----
 
@@ -84,9 +85,8 @@ namespace TaskbarPlayer
             var form = new Dictionary<string, string> {
                 { "grant_type", "authorization_code" }, { "code", code }, { "redirect_uri", redirect }, { "client_id", clientId }, { "code_verifier", verifier } };
             Tokens t = await RequestTokens(form, clientId, null, ct).ConfigureAwait(false);
-            store.Save(Serialize(t));
             blockedUntil = DateTime.MinValue;
-            tokens = t;
+            lock (gate) { store.Save(Serialize(t)); tokens = t; }
         }
 
         /// <summary>Serves each browser connection separately, so an idle one can't block the real callback.</summary>
@@ -207,11 +207,14 @@ namespace TaskbarPlayer
                 }
                 catch (SpotifyException e)
                 {
-                    if (e.Error == SpotifyError.AuthExpired && tokens == t) Disconnect();
+                    if (e.Error == SpotifyError.AuthExpired) lock (gate) { if (tokens == t) Disconnect(); }
                     throw;
                 }
-                if (tokens != t) throw new SpotifyException(SpotifyError.NotConnected);     // disconnected meanwhile
-                tokens = fresh; store.Save(Serialize(fresh));
+                lock (gate)
+                {
+                    if (tokens != t) throw new SpotifyException(SpotifyError.NotConnected);     // disconnected meanwhile
+                    tokens = fresh; store.Save(Serialize(fresh));
+                }
                 return fresh;
             }
             finally { refreshing.Release(); }
