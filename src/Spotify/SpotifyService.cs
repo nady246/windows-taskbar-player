@@ -22,7 +22,7 @@ namespace TaskbarPlayer
         CancellationTokenSource connecting;
         QueueItem current;
         string savedUri; bool saved; int savedAt, generation, track;
-        Task running; int loadingTrack; bool again;       // again: the song changed under the request on its way
+        Task running; int askedTrack; bool again;       // again: the song changed after the request on its way was asked for
 
         public SpotifyService() : this(new SpotifyClient(new DpapiTokenStore(), new HttpClientHandler { AllowAutoRedirect = false }, delegate { return DateTime.UtcNow; })) { }
         public SpotifyService(SpotifyClient client) { this.client = client; }
@@ -54,8 +54,8 @@ namespace TaskbarPlayer
         public Task RefreshAsync()
         {
             if (!IsConnected) return Task.FromResult(0);
-            if (running == null || running.IsCompleted) running = Load();
-            else if (loadingTrack != track) again = true;
+            bool newer = askedTrack != track; askedTrack = track;
+            if (running == null || running.IsCompleted) running = Load(); else if (newer) again = true;
             return running;
         }
 
@@ -63,7 +63,7 @@ namespace TaskbarPlayer
 
         async Task LoadOnce()
         {
-            int g = generation, t = loadingTrack = track;
+            int g = generation, t = track;
             Loading = true; Raise();
             try
             {
@@ -196,7 +196,7 @@ namespace TaskbarPlayer
 
         public void Disconnect()
         {
-            generation++; CancelConnect(); client.Disconnect(); Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
+            generation++; track++; CancelConnect(); client.Disconnect(); Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
         }
     }
 }

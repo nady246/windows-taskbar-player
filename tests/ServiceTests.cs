@@ -58,15 +58,16 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues; public string NewTokens; public Task Hold;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
                 if (m.Method == HttpMethod.Put) { if (PutStatus == HttpStatusCode.OK) Added.Add(System.Uri.UnescapeDataString(u.Substring(u.IndexOf("uris=") + 5))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
+                if (u.Contains("/api/token") && NewTokens != null) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(NewTokens) };
                 if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"invalid_grant\"}") };
                 if (u.Contains("/contains") && SavedStatus != HttpStatusCode.OK) return new HttpResponseMessage(SavedStatus) { Content = new StringContent("") };
                 if (u.Contains("/contains")) body = Saved ? "[true]" : "[false]";
-                else { Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); }
+                else { Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold; }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
             }
         }
@@ -74,6 +75,13 @@ namespace TaskbarPlayer.Tests
         static SpotifyService New(Web w, Store s) { return new SpotifyService(new SpotifyClient(s, w, delegate { return DateTime.UtcNow; })); }
 
         static int Main() { Run().Wait(); Console.WriteLine("service: passed " + T.Passed + ", failed " + T.Failed); return T.Failed; }
+        /// <summary>Plays the browser: answers the sign-in page's address with an approval.</summary>
+        static void Approve(string url)
+        {
+            string back = null, state = null;
+            foreach (string part in url.Substring(url.IndexOf('?') + 1).Split('&')) { if (part.StartsWith("redirect_uri=")) back = System.Uri.UnescapeDataString(part.Substring(13)); if (part.StartsWith("state=")) state = part.Substring(6); }
+            Task.Run(async delegate { using (var h = new HttpClient()) await h.GetStringAsync(back + "?code=x&state=" + state); });
+        }
         static async Task Run()
         {
             await Jumps(); await Address();
@@ -112,6 +120,21 @@ namespace TaskbarPlayer.Tests
             w = new Web(); s = New(w, new Store()); await Task.WhenAll(s.RefreshAsync(), s.RefreshAsync()); T.Ok(w.Queues == 1, "two refreshes at once: one request");
             w = new Web(); st = new Store(); s = New(w, st); w.OnQueue = delegate { s.TrackChanged(); var t = s.RefreshAsync(); s.Disconnect(); }; await s.RefreshAsync();
             T.Ok(w.Queues == 1 && s.Queue == null && s.Error == null && !s.Loading && st.Json == null, "song changed, then disconnect: nothing more is asked");
+
+            w = new Web { Title = "A", Saved = true }; s = New(w, new Store()); int look = 0;
+            w.OnQueue = delegate
+            {
+                look++; Task t;
+                if (look == 1) { s.TrackChanged(); t = s.RefreshAsync(); s.TrackChanged(); w.Title = "B"; w.Uri = "spotify:track:2"; }     // A, B, and C already on screen
+                if (look == 2) { w.Title = "C"; w.Uri = "spotify:track:3"; t = s.RefreshAsync(); }                                          // the refresh of C itself
+            };
+            await s.RefreshAsync(); T.Ok(s.IsSaved(Song("C", "One")) && w.Queues == 3, "song changed twice during a request: the last one is looked up");
+
+            var hold = new TaskCompletionSource<bool>(); w = new Web { Hold = hold.Task, NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"expires_in\":3600}" };
+            var client = new SpotifyClient(new Store(), w, delegate { return DateTime.UtcNow; }); s = new SpotifyService(client);
+            Task old1 = s.RefreshAsync(); while (w.Queues == 0) await Task.Delay(5);
+            s.Disconnect(); await client.ConnectAsync("id", Approve, CancellationToken.None); again = s.RefreshAsync(); hold.SetResult(true); await old1; await again;
+            T.Ok(s.IsConnected && s.Queue != null && s.Queue.Count == 1 && w.Queues == 2, "connected again during an old request: the queue is loaded");
         }
     }
 }
