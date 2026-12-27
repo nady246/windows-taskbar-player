@@ -58,13 +58,15 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode PutStatus = HttpStatusCode.OK;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
                 if (m.Method == HttpMethod.Put) { if (PutStatus == HttpStatusCode.OK) Added.Add(System.Uri.UnescapeDataString(u.Substring(u.IndexOf("uris=") + 5))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
+                if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"invalid_grant\"}") };
+                if (u.Contains("/contains") && SavedStatus != HttpStatusCode.OK) return new HttpResponseMessage(SavedStatus) { Content = new StringContent("") };
                 if (u.Contains("/contains")) body = Saved ? "[true]" : "[false]";
-                else { body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); }
+                else { Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
             }
         }
@@ -94,6 +96,22 @@ namespace TaskbarPlayer.Tests
 
             w = new Web(); var st = new Store(); s = New(w, st); w.OnQueue = delegate { s.Disconnect(); }; await s.RefreshAsync();
             T.Ok(!s.IsConnected && s.Queue == null && s.Error == null && st.Json == null, "disconnect during a request leaves nothing behind");
+
+            foreach (HttpStatusCode code in new[] { HttpStatusCode.Forbidden, (HttpStatusCode)429, HttpStatusCode.BadGateway })
+            {
+                w = new Web { SavedStatus = code }; s = New(w, new Store()); await s.RefreshAsync();
+                T.Ok(s.Queue != null && s.Queue.Count == 1 && s.Error == null && !s.IsSaved(one), "the Liked Songs check failed (" + (int)code + "): the queue is still shown");
+            }
+            w = new Web { SavedStatus = HttpStatusCode.Unauthorized }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(!s.IsConnected && s.Error != null && s.Error.Error == SpotifyError.AuthExpired, "sign-in expired during the Liked Songs check: says so");
+
+            w = new Web { Title = "Old", Saved = true }; s = New(w, new Store()); Task again = null;
+            w.OnQueue = delegate { if (again != null) return; w.Title = "New"; w.Uri = "spotify:track:2"; s.TrackChanged(); again = s.RefreshAsync(); };
+            await s.RefreshAsync(); await again;
+            T.Ok(s.IsSaved(Song("New", "One")) && w.Queues == 2, "song changed during a request: the new one is looked up, once");
+            w = new Web(); s = New(w, new Store()); await Task.WhenAll(s.RefreshAsync(), s.RefreshAsync()); T.Ok(w.Queues == 1, "two refreshes at once: one request");
+            w = new Web(); st = new Store(); s = New(w, st); w.OnQueue = delegate { s.TrackChanged(); var t = s.RefreshAsync(); s.Disconnect(); }; await s.RefreshAsync();
+            T.Ok(w.Queues == 1 && s.Queue == null && s.Error == null && !s.Loading && st.Json == null, "song changed, then disconnect: nothing more is asked");
         }
     }
 }

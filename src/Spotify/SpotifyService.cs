@@ -22,7 +22,7 @@ namespace TaskbarPlayer
         CancellationTokenSource connecting;
         QueueItem current;
         string savedUri; bool saved; int savedAt, generation, track;
-        Task running;
+        Task running; int loadingTrack; bool again;       // again: the song changed under the request on its way
 
         public SpotifyService() : this(new SpotifyClient(new DpapiTokenStore(), new HttpClientHandler { AllowAutoRedirect = false }, delegate { return DateTime.UtcNow; })) { }
         public SpotifyService(SpotifyClient client) { this.client = client; }
@@ -55,12 +55,15 @@ namespace TaskbarPlayer
         {
             if (!IsConnected) return Task.FromResult(0);
             if (running == null || running.IsCompleted) running = Load();
+            else if (loadingTrack != track) again = true;
             return running;
         }
 
-        async Task Load()
+        async Task Load() { do { again = false; await LoadOnce(); } while (again && IsConnected); }
+
+        async Task LoadOnce()
         {
-            int g = generation, t = track;
+            int g = generation, t = loadingTrack = track;
             Loading = true; Raise();
             try
             {
@@ -72,7 +75,9 @@ namespace TaskbarPlayer
                     && (current.Uri != savedUri || unchecked(Environment.TickCount - savedAt) > 30000))
                 {
                     string uri = current.Uri;
-                    bool now = await client.IsSavedAsync(uri, CancellationToken.None);
+                    bool now;
+                    try { now = await client.IsSavedAsync(uri, CancellationToken.None); }
+                    catch (SpotifyException e) { if (e.Error == SpotifyError.AuthExpired || e.Error == SpotifyError.NotConnected) throw; return; }     // the queue is good without the check mark
                     if (g != generation) return;
                     saved = now; savedUri = uri; savedAt = Environment.TickCount;
                 }
