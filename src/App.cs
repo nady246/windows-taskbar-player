@@ -125,7 +125,7 @@ namespace TaskbarPlayer
         public void SwitchLanguage()
         {
             Settings.Language = S.He ? "en" : "he"; Settings.Save(); S.Use(Settings.Language);
-            flyout.CloseIt(); flyout.Close(); flyout = new FlyoutWindow(this);
+            flyout.CloseIt(); flyout.CloseForGood(); flyout = new FlyoutWindow(this);
             foreach (BarWindow b in bars.Values) b.Close();
             bars.Clear(); Arrange(); ShowPanel();
         }
@@ -185,7 +185,9 @@ namespace TaskbarPlayer
                 Ui.LoadStyles(app);
                 app.Settings = new Settings(); app.Media = new MediaService(app.Dispatcher); app.Spotify = new SpotifyService();
                 app.flyout = new FlyoutWindow(app); app.flyout.Update();
-                var bar = new BarWindow(app); bar.Update(); bar.Close(); app.flyout.Close();
+                app.flyout.Close();                              // what Alt+F4 does
+                if (new System.Windows.Interop.WindowInteropHelper(app.flyout).Handle == IntPtr.Zero) throw new InvalidOperationException("Alt+F4 destroys the panel");
+                var bar = new BarWindow(app); bar.Update(); bar.Close(); app.flyout.CloseForGood();
                 var m = global::Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask();
                 if (!m.Wait(10000)) throw new TimeoutException("media");
                 result = "OK " + Version;

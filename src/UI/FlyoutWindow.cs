@@ -156,6 +156,15 @@ namespace TaskbarPlayer
             if (Native.PidOf(Native.GetForegroundWindow()) == ownPid) Native.SetForegroundWindow(to);
         }
 
+        bool last;
+        /// <summary>Really closes the window. Alt+F4 only hides it, because a closed window can't be opened again.</summary>
+        public void CloseForGood() { last = true; Close(); }
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (!last) { e.Cancel = true; Dispatcher.BeginInvoke(new Action(CloseIt)); }      // a window can't be hidden while it is closing
+            base.OnClosing(e);
+        }
+
         static RectI Work(IntPtr taskbar)
         {
             var mi = new Native.MONITORINFO { cbSize = 40 };

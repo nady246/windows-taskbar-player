@@ -49,6 +49,7 @@ namespace TaskbarPlayer.Tests
             var old = new Store(); old.Json = old.Json.Replace("user-modify-playback-state", "x"); p = new Player(); s = With(p, old); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Nexts == 0 && s.Notice.Error == SpotifyError.NeedsReconnect, "jump: older connection asks for approval");
             p = new Player(); s = With(p, new Store()); await Task.WhenAll(s.JumpAsync(Pick("3"), 2), s.JumpAsync(Pick("3"), 2)); T.Ok(p.At == 3, "jump: a double click moves once");
             p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
+            p = new Player { Order = new List<string> { "0", "1", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); await s.JumpAsync(Pick("0"), 1); T.Ok(p.At == 2 && p.Played == null && s.Notice == null, "jump: a later copy of the song that is playing");
         }
 
         sealed class Store : ITokenStore

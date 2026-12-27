@@ -116,13 +116,14 @@ namespace TaskbarPlayer
             if (JumpingTo != null || wanted == null || string.IsNullOrEmpty(wanted.Uri)) return;
             Notice = null;
             if (!client.CanControl) { Notice = new SpotifyException(SpotifyError.NeedsReconnect); Raise(); return; }
-            int g = generation; JumpingTo = wanted.Uri; Raise();
+            int g = generation; bool copy = current != null && current.Uri == wanted.Uri;      // it plays now, and the user picked it again further on
+            JumpingTo = wanted.Uri; Raise();
             SpotifyException failed = null;
             try
             {
                 QueueResult q = await client.GetQueueAsync(CancellationToken.None);       // the list on screen may be old
                 if (g != generation) return;
-                bool there = q.Current != null && q.Current.Uri == wanted.Uri;           // it started by itself meanwhile
+                bool there = !copy && q.Current != null && q.Current.Uri == wanted.Uri;           // it started by itself meanwhile
                 int at = there ? -1 : Nearest(q.Items, wanted.Uri, position);
                 if (at >= 0 && at < MaxSkips)
                 {
