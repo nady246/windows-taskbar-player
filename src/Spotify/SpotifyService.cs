@@ -123,7 +123,7 @@ namespace TaskbarPlayer
             {
                 QueueResult q = await client.GetQueueAsync(CancellationToken.None);       // the list on screen may be old
                 if (g != generation) return;
-                bool there = !copy && q.Current != null && q.Current.Uri == wanted.Uri;           // it started by itself meanwhile
+                bool there = q.Current != null && q.Current.Uri == wanted.Uri && (!copy || Nearest(q.Items, wanted.Uri, position) < 0);           // it started by itself meanwhile
                 int at = there ? -1 : Nearest(q.Items, wanted.Uri, position);
                 if (at >= 0 && at < MaxSkips)
                 {

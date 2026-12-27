@@ -50,6 +50,7 @@ namespace TaskbarPlayer.Tests
             p = new Player(); s = With(p, new Store()); await Task.WhenAll(s.JumpAsync(Pick("3"), 2), s.JumpAsync(Pick("3"), 2)); T.Ok(p.At == 3, "jump: a double click moves once");
             p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
             p = new Player { Order = new List<string> { "0", "1", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); await s.JumpAsync(Pick("0"), 1); T.Ok(p.At == 2 && p.Played == null && s.Notice == null, "jump: a later copy of the song that is playing");
+            p = new Player { Order = new List<string> { "0", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); p.At = 1; await s.JumpAsync(Pick("0"), 0); T.Ok(p.Nexts == 0 && p.Played == null && s.Notice == null, "jump: that copy has just started by itself, nothing is touched");
         }
 
         sealed class Store : ITokenStore
