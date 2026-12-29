@@ -64,6 +64,7 @@ namespace TaskbarPlayer
         public static string Step3Title { get { return P("צעד 3 מתוך 3", "Step 3 of 3"); } }
         public static string Step1Line1 { get { return P("לוחצים על App name, ואז Ctrl+V", "Click App name, then Ctrl+V"); } }
         public static string Step1Line2 { get { return P("לוחצים על App description, ואז Ctrl+V", "Click App description, then Ctrl+V"); } }
+        public static string Copied4You { get { return P("כבר העתקנו בשבילכם, נשאר רק להדביק.", "We already copied it for you. Just paste."); } }
         public static string Step1Login { get { return P("ביקשו להתחבר? נכנסים לחשבון Spotify הרגיל.", "Asked to sign in? Use your regular Spotify account."); } }
         public static string DoneNext { get { return P("עשיתי, הבא", "Done, next"); } }
         public static string OpenAgain { get { return P("הדף לא נפתח? לפתוח שוב", "Page didn't open? Open again"); } }

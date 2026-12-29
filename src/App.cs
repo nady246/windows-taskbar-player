@@ -227,8 +227,11 @@ namespace TaskbarPlayer
             watcher.Dispose(); Shutdown();
         }
 
+        public static Action<string> Opener;               // tests put their own browser here
+
         public static void OpenUrl(string url)
         {
+            if (Opener != null) { Opener(url); return; }
             try { using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { } }
             catch (Exception e) { Log.Write("open url", e); }
         }

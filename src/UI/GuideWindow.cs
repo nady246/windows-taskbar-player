@@ -317,6 +317,7 @@ namespace TaskbarPlayer
         void BuildStep1()
         {
             body.Children.Add(StepHeader(1, S.Step1Title));
+            if (failedCopy == null) body.Children.Add(BodyText(S.Copied4You, true));
             body.Children.Add(NumberedLine(1, S.Step1Line1));
             body.Children.Add(NumberedLine(2, S.Step1Line2));
             body.Children.Add(DrawingStep1());
@@ -333,6 +334,7 @@ namespace TaskbarPlayer
         void BuildStep2()
         {
             body.Children.Add(StepHeader(2, S.Step2Title));
+            if (failedCopy == null) body.Children.Add(BodyText(S.Copied4You, true));
             body.Children.Add(NumberedLine(1, S.Step2Line1));
             body.Children.Add(NumberedLine(2, S.Step2Line2));
             body.Children.Add(NumberedLine(3, S.Step2Line3));
