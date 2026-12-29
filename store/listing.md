@@ -30,7 +30,7 @@ TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliat
 • Connecting Spotify is now a short guide with 3 steps. It copies what you need to paste and continues by itself. Spotify Premium is required.
 • If the Spotify connection expires or breaks, the player tells you and guides you to connect again.
 • The first run is simpler: one question, and the player is ready. You can switch between English and Hebrew on the first screen.
-• The logo of the app that is playing now appears by the cover, with a disc around it that turns while music plays, stops when it is paused, and flips when the song changes.
+• The logo of the app that is playing now appears by the cover, with a disc around it in the colour of the cover. It turns while music plays, stops when it is paused, and flips to the new colour when the song changes.
 • New installs show the player on every screen. You can change this in the settings.
 
 ### Product Features
@@ -81,7 +81,7 @@ TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת 
 • חיבור Spotify הוא עכשיו מדריך קצר של 3 צעדים. הוא מעתיק בשבילכם את מה שצריך להדביק וממשיך לבד. נדרש Spotify Premium.
 • אם החיבור ל-Spotify פג או נותק, הנגן אומר לכם ומדריך אתכם לחבר שוב.
 • ההפעלה הראשונה פשוטה יותר: שאלה אחת, והנגן מוכן. אפשר לעבור בין אנגלית לעברית כבר במסך הראשון.
-• הלוגו של האפליקציה שמנגנת מופיע ליד העטיפה, ומסביבו דיסק שמסתובב כשיש מוזיקה, נעצר בהשהיה ומתהפך כשהשיר מתחלף.
+• הלוגו של האפליקציה שמנגנת מופיע ליד העטיפה, ומסביבו דיסק בצבע העטיפה. הוא מסתובב כשיש מוזיקה, נעצר בהשהיה ומתהפך לצבע החדש כשהשיר מתחלף.
 • בהתקנה חדשה הנגן מופיע בכל המסכים. אפשר לשנות את זה בהגדרות.
 
 ### תכונות המוצר

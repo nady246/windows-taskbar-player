@@ -238,6 +238,15 @@ namespace TaskbarPlayer.Tests
                 s = New(w, kept); s.ConnectionLost += delegate { lost++; };
                 await s.RefreshAsync(); T.Ok(lost == 1 && s.NeedsRepair, "refused with fresh keys: not told again after a restart");
 
+                // the colour of a cover
+                Func<int, byte[], byte[], byte[]> pix = delegate(int count, byte[] rgbA, byte[] rgbB) { var pxs = new byte[400]; for (int k = 0; k < 100; k++) { var use = k < count ? rgbA : rgbB; pxs[k * 4] = use[2]; pxs[k * 4 + 1] = use[1]; pxs[k * 4 + 2] = use[0]; pxs[k * 4 + 3] = 255; } return pxs; };
+                var red = System.Windows.Media.Color.FromRgb(200, 30, 30);
+                T.Ok(Tint.Same(Tint.Pick(pix(20, new byte[] { 200, 30, 30 }, new byte[] { 20, 20, 20 })), red), "tint: colour wins over black");
+                T.Ok(Tint.Same(Tint.Pick(pix(100, new byte[] { 90, 90, 90 }, null)), System.Windows.Media.Color.FromRgb(90, 90, 90)), "tint: a grey cover stays grey");
+                T.Ok(Tint.Pick(new byte[400]) == null && Tint.Of(null) == null, "tint: nothing to see, no colour");
+                var dark = Tint.Fit(System.Windows.Media.Colors.Black, false); var pale = Tint.Fit(System.Windows.Media.Colors.White, true);
+                T.Ok(dark.R > 100 && pale.R < 145, "tint: seen on dark and on light");
+
                 // a click on a song while the approval is open doesn't turn it into a failure
                 var few = new Store(); few.Json = few.Json.Replace("user-modify-playback-state", "x");
                 w = new Web { NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}" }; s = New(w, few);

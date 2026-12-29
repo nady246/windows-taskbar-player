@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace TaskbarPlayer
 {
@@ -33,6 +34,8 @@ namespace TaskbarPlayer
         ImageSource icon;
         bool spotify, playing, animating, hooked, flipping;
         string track;
+        Color? tint, shown, target;                  // of the cover now, on the disc, and where a flip is heading
+        readonly DispatcherTimer late = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         int flippedAt;
 
         public AppBadge()
@@ -52,7 +55,8 @@ namespace TaskbarPlayer
 
             IsVisibleChanged += delegate { SyncAnimation(); };
             Loaded += delegate { HookSystem(true); Redraw(); SyncAnimation(); };
-            Unloaded += delegate { HookSystem(false); StopSpin(); };
+            Unloaded += delegate { HookSystem(false); late.Stop(); StopSpin(); };
+            late.Tick += OnLate;
             Redraw();
         }
 
@@ -66,18 +70,31 @@ namespace TaskbarPlayer
             Redraw();
         }
 
-        /// <summary>track: what is playing; the disc flips once when it changes to something else.</summary>
-        public void Set(ImageSource icon, bool spotify, bool playing, string track)
+        /// <summary>track: what is playing; tint: the colour of its cover. When either changes the disc turns over once and takes the new colour.</summary>
+        public void Set(ImageSource icon, bool spotify, bool playing, string track, Color? tint)
         {
-            bool turnOver = this.track != null && track != null && track != this.track;
-            this.track = track;
+            bool first = this.track == null || track == null;
+            bool changed = track != this.track, recolor = !Tint.Same(tint, shown);
             bool visualChanged = !ReferenceEquals(this.icon, icon) || this.spotify != spotify;
+            this.track = track;
+            this.tint = tint;
             this.icon = icon;
             this.spotify = spotify;
             this.playing = playing;
+            if (first || !IsVisible || !Spins) { late.Stop(); if (recolor) shown = tint; if (recolor || visualChanged) Redraw(); SyncAnimation(); return; }
             if (visualChanged) Redraw();
             SyncAnimation();
-            if (turnOver) StartFlip();
+            if (!changed && !recolor) return;
+            if (flipping) { if (flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
+            else if (recolor && tint != null) StartFlip();
+            else if (changed || !late.IsEnabled) { late.Stop(); late.Start(); }                       // the cover often arrives after the name
+        }
+
+        void OnLate(object sender, EventArgs e)
+        {
+            late.Stop();
+            bool recent = flippedAt != 0 && unchecked(Environment.TickCount - flippedAt) < 1800;      // title and artist may arrive one after the other
+            if (!recent || !Tint.Same(tint, shown)) StartFlip();
         }
 
         void HookSystem(bool on)
@@ -100,25 +117,29 @@ namespace TaskbarPlayer
         {
             bool want = playing && IsVisible && Spins;
             if (want) StartSpin(); else StopSpin();
-            if (flipping && !(IsVisible && Spins)) EndFlip();
+            if (IsVisible && Spins) return;
+            late.Stop();
+            if (flipping) EndFlip();
+            if (!Tint.Same(tint, shown)) { shown = tint; Redraw(); }
         }
 
         void StartFlip()
         {
+            late.Stop();
             if (flipping || !IsVisible || !Spins) return;
-            if (flippedAt != 0 && unchecked(Environment.TickCount - flippedAt) < 1200) return;       // title and artist may arrive one after the other
-            flippedAt = Environment.TickCount; flipping = true;
+            flippedAt = Environment.TickCount; flipping = true; target = tint;
+            PaintFlip();
             flip.Angle = delegate { return spin.Angle; };
             disc.Visibility = Visibility.Hidden; flip.Visibility = Visibility.Visible;
-            var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(550)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
+            var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             Timeline.SetDesiredFrameRate(anim, 30);
-            anim.Completed += delegate { if (flipping) EndFlip(); };
+            anim.Completed += delegate { if (flipping) { EndFlip(); if (!Tint.Same(tint, shown)) StartFlip(); } };
             flip.BeginAnimation(FlipLayer.PhaseProperty, anim);
         }
 
         void EndFlip()
         {
-            flipping = false;
+            flipping = false; shown = target; Redraw();
             flip.BeginAnimation(FlipLayer.PhaseProperty, null);
             flip.Visibility = Visibility.Collapsed; disc.Visibility = Visibility.Visible;
         }
@@ -150,21 +171,39 @@ namespace TaskbarPlayer
             return b != null ? b.Color : fallback;
         }
 
+        /// <summary>The three colours of a disc.</summary>
+        struct Paint { public Color Ring, Rim, Arc; }
+
+        Paint PaintOf(Color? tint)
+        {
+            Color bg = ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36)), fg = ColorOf(FgBrushProperty, Colors.White);
+            Color fg2 = ColorOf(Fg2BrushProperty, Color.FromRgb(200, 200, 200)), line = ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84));
+            if (SystemParameters.HighContrast) { Color t = SystemColors.WindowTextColor; return new Paint { Ring = spotify ? t : Band(false, bg, line), Rim = t, Arc = t }; }
+            bool light = (bg.R + bg.G + bg.B) > 384;
+            if (tint == null)
+                return spotify
+                    ? new Paint { Ring = A(light ? 165 : 145, line), Rim = Colors.Transparent, Arc = light ? A(175, fg) : Color.FromArgb(210, 255, 255, 255) }
+                    : new Paint { Ring = Band(light, bg, line), Rim = light ? A(130, fg2) : A(170, line), Arc = A(light ? 160 : 190, fg) };
+            Color c = Tint.Fit(tint.Value, light);
+            return new Paint { Ring = spotify ? A(150, c) : Tint.Mix(bg, c, 0.6), Rim = spotify ? Colors.Transparent : A(220, c), Arc = A(240, Tint.Mix(c, fg, 0.6)) };
+        }
+
+        static Color A(int alpha, Color c) { return Color.FromArgb((byte)alpha, c.R, c.G, c.B); }
+
+        void PaintFlip() { flip.Update(outer, inner, spotify, spotify ? null : BrushOf(ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36))), PaintOf(shown), PaintOf(target)); }
+
         void Redraw()
         {
             Color bg = ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36));
-            Color fg = ColorOf(FgBrushProperty, Colors.White);
             Color fg2 = ColorOf(Fg2BrushProperty, Color.FromRgb(200, 200, 200));
             Color line = ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84));
             bool hc = SystemParameters.HighContrast;
             bool light = !hc && (bg.R + bg.G + bg.B) > 384;
 
-            disc.Drawing = BuildDisc(outer, inner, spotify, hc, light, bg, fg, fg2, line);
+            disc.Drawing = BuildDisc(outer, inner, spotify, hc, light, bg, fg2, line, PaintOf(shown));
             disc.InvalidateVisual();
 
-            Brush wt = SystemColors.WindowTextBrush;
-            if (spotify) flip.Update(outer, inner, null, hc ? wt : BrushOf(Color.FromArgb((byte)(light ? 165 : 145), line.R, line.G, line.B)), null, hc ? wt : BrushOf(light ? Color.FromArgb(175, fg.R, fg.G, fg.B) : Color.FromArgb(210, 255, 255, 255)));
-            else flip.Update(outer, inner, BrushOf(bg), BrushOf(Band(light, bg, line)), BrushOf(light ? Color.FromArgb(130, fg2.R, fg2.G, fg2.B) : Color.FromArgb(170, line.R, line.G, line.B)), BrushOf(Color.FromArgb((byte)(light ? 160 : 190), fg.R, fg.G, fg.B)));
+            PaintFlip();
 
             Brush iconBrush;
             if (spotify) iconBrush = hc ? SystemColors.WindowTextBrush : (light ? Brushes.Black : Brushes.White);
@@ -173,7 +212,7 @@ namespace TaskbarPlayer
             iconLayer.Update(outer, iconSize, spotify, icon, iconBrush);
         }
 
-        static DrawingGroup BuildDisc(double outer, double inner, bool spotify, bool hc, bool light, Color bg, Color fg, Color fg2, Color line)
+        static DrawingGroup BuildDisc(double outer, double inner, bool spotify, bool hc, bool light, Color bg, Color fg2, Color line, Paint paint)
         {
             var dg = new DrawingGroup();
             double c = outer * 0.5, rOut = outer * 0.5, rIn = Math.Max(0, inner * 0.5);
@@ -202,7 +241,7 @@ namespace TaskbarPlayer
                     }
                     else
                     {
-                        Brush ringFill = BrushOf(light ? Color.FromArgb(165, line.R, line.G, line.B) : Color.FromArgb(145, line.R, line.G, line.B));
+                        Brush ringFill = BrushOf(paint.Ring);
                         dc.DrawEllipse(null, PenOf(ringFill, ringW, false), center, rMid, rMid);
 
                         Brush grooveBrush = BrushOf(light ? Color.FromArgb(85, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, bg.R, bg.G, bg.B));
@@ -217,7 +256,7 @@ namespace TaskbarPlayer
                             dc.DrawEllipse(null, PenOf(grooveBrush, 0.5, false), center, rMid, rMid);
                         }
 
-                        Brush arcBrush = BrushOf(light ? Color.FromArgb(175, fg.R, fg.G, fg.B) : Color.FromArgb(210, 255, 255, 255));
+                        Brush arcBrush = BrushOf(paint.Arc);
                         Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(2.0, ringW * 0.55)), true);
                         dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
                         dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
@@ -228,10 +267,10 @@ namespace TaskbarPlayer
                     // opaque disc backing keeps the cover underneath from bleeding through
                     dc.DrawEllipse(BrushOf(bg), null, center, rOut, rOut);
 
-                    Color band = Band(light, bg, line);
+                    Color band = paint.Ring;
                     dc.DrawEllipse(null, PenOf(BrushOf(band), ringW, false), center, rMid, rMid);
 
-                    Brush rim = BrushOf(light ? Color.FromArgb(130, fg2.R, fg2.G, fg2.B) : Color.FromArgb(170, line.R, line.G, line.B));
+                    Brush rim = BrushOf(paint.Rim);
                     dc.DrawEllipse(null, PenOf(rim, 0.7, false), center, rOut - 0.35, rOut - 0.35);
 
                     Brush groove = BrushOf(light ? Color.FromArgb(95, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, line.R, line.G, line.B));
@@ -246,7 +285,7 @@ namespace TaskbarPlayer
                         dc.DrawEllipse(null, PenOf(groove, 0.5, false), center, rMid, rMid);
                     }
 
-                    Brush arcBrush = BrushOf(light ? Color.FromArgb(160, fg.R, fg.G, fg.B) : Color.FromArgb(190, fg.R, fg.G, fg.B));
+                    Brush arcBrush = BrushOf(paint.Arc);
                     Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(1.9, ringW * 0.36)), true);
                     dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
                     dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
@@ -304,25 +343,36 @@ namespace TaskbarPlayer
             }
         }
 
-        /// <summary>The disc turning over once, in perspective: its right edge comes forward and swings to the left.</summary>
+        /// <summary>The disc turning over once, in perspective: its left edge comes forward and swings to the right, and the new colour follows it.</summary>
         sealed class FlipLayer : FrameworkElement
         {
             public static readonly DependencyProperty PhaseProperty = DependencyProperty.Register("Phase", typeof(double), typeof(FlipLayer), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
             public Func<double> Angle;
             double outer, inner;
-            Brush back, ring, rim, arc;
+            bool thin; Brush back; Paint from, to;
+            public double Phase { get { return (double)GetValue(PhaseProperty); } }
 
-            public void Update(double outer, double inner, Brush back, Brush ring, Brush rim, Brush arc)
+            public void Update(double outer, double inner, bool thin, Brush back, Paint from, Paint to)
             {
-                this.outer = outer; this.inner = inner; this.back = back; this.ring = ring; this.rim = rim; this.arc = arc;
+                this.outer = outer; this.inner = inner; this.thin = thin; this.back = back; this.from = from; this.to = to;
                 InvalidateVisual();
+            }
+
+            /// <summary>The old colour melting into the new one from left to right.</summary>
+            Brush Melt(Color a, Color b)
+            {
+                if (a == b) return BrushOf(b);
+                const double soft = 0.35; double p = -soft + Phase * (1 + 2 * soft);
+                var g = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(outer, 0) };
+                g.GradientStops.Add(new GradientStop(b, p - soft)); g.GradientStops.Add(new GradientStop(a, p + soft)); g.Freeze();
+                return g;
             }
 
             /// <summary>Where a point of the disc is seen. Never outside the circle the resting disc fills.</summary>
             static Point Seen(double center, double r, double rOut, double deg, double turn)
             {
                 const double eye = 2.5;                              // distance of the eye, in disc radii
-                double a = deg * Math.PI / 180.0, side = r * Math.Cos(a), depth = side * Math.Sin(turn) / (eye * rOut);
+                double a = deg * Math.PI / 180.0, side = r * Math.Cos(a), depth = -side * Math.Sin(turn) / (eye * rOut);
                 double k = (1 - 0.085 * Math.Sin(turn)) / (1 - depth);
                 return new Point(center + side * Math.Cos(turn) * k, center + r * Math.Sin(a) * k);
             }
@@ -336,20 +386,20 @@ namespace TaskbarPlayer
 
             protected override void OnRender(DrawingContext dc)
             {
-                double turn = (double)GetValue(PhaseProperty) * Math.PI, rOut = outer * 0.5, rIn = inner * 0.5, mid = (rIn + rOut) * 0.5;
+                double turn = Phase * Math.PI, rOut = outer * 0.5, rIn = inner * 0.5, mid = (rIn + rOut) * 0.5;
                 bool behind = turn > Math.PI / 2;                    // the back carries the marks mirrored, so the disc lands exactly as it rests
                 double spun = Angle != null ? Angle() : 0;
                 var full = new StreamGeometry(); using (var g = full.Open()) Trace(g, rOut, 0, 360, turn, true);
                 var band = new StreamGeometry { FillRule = FillRule.EvenOdd }; using (var g = band.Open()) { Trace(g, rOut, 0, 360, turn, true); Trace(g, rIn, 0, 360, turn, true); }
                 if (back != null) dc.DrawGeometry(back, null, full);
-                dc.DrawGeometry(ring, null, band);
-                if (rim != null) dc.DrawGeometry(null, PenOf(rim, 0.7, false), full);
-                Pen p = PenOf(arc, Math.Max(1.0, Math.Min(2.0, (rOut - rIn) * (back == null ? 0.55 : 0.36))), true);
+                dc.DrawGeometry(Melt(from.Ring, to.Ring), null, band);
+                if (!thin) dc.DrawGeometry(null, PenOf(Melt(from.Rim, to.Rim), 0.7, false), full);
+                Pen p = PenOf(Melt(from.Arc, to.Arc), Math.Max(1.0, Math.Min(2.0, (rOut - rIn) * (thin ? 0.55 : 0.36))), true);
                 foreach (double[] m in new[] { new[] { 20.0, 62.0 }, new[] { 200.0, 56.0 } })
                 {
-                    double from = m[0] + spun, sweep = m[1];
-                    if (behind) { from = 180 - from; sweep = -sweep; }
-                    var a = new StreamGeometry(); using (var g = a.Open()) Trace(g, mid, from, sweep, turn, false);
+                    double start = m[0] + spun, sweep = m[1];
+                    if (behind) { start = 180 - start; sweep = -sweep; }
+                    var a = new StreamGeometry(); using (var g = a.Open()) Trace(g, mid, start, sweep, turn, false);
                     dc.DrawGeometry(null, p, a);
                 }
             }

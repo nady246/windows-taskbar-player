@@ -230,12 +230,12 @@ namespace TaskbarPlayer
                 badge.Configure(bl.Size, bl.Inner, bl.Icon);
                 Canvas.SetLeft(badge, bl.X); Canvas.SetTop(badge, bl.Y);
                 badge.Visibility = Visibility.Visible;
-                badge.Set(n.Icon, n.IsSpotify, n.Playing, n.Key);
+                badge.Set(n.Icon, n.IsSpotify, n.Playing, n.Key, Tint.Of(n.Art));
             }
             else
             {
                 badge.Visibility = Visibility.Collapsed;
-                badge.Set(null, false, false, null);
+                badge.Set(null, false, false, null, null);
             }
             Ui.SetText(title, n == null ? S.Nothing : n.Title, left);
             Ui.SetText(artist, n == null ? "" : n.Artist, left);

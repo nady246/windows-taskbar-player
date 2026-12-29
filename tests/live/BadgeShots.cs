@@ -27,6 +27,8 @@ static class BadgeShots
         r["Fg"] = light ? B(26, 26, 26) : B(255, 255, 255); r["Fg2"] = light ? B(92, 92, 92) : B(200, 200, 200); r["Bg"] = light ? B(243, 243, 243) : B(36, 36, 36); r["Card"] = light ? B(251, 251, 251) : B(45, 45, 45); r["Line"] = light ? B(205, 205, 205) : B(84, 84, 84);
     }
 
+    static BitmapSource Plain(Color c) { var v = new DrawingVisual(); using (var d = v.RenderOpen()) d.DrawRectangle(new SolidColorBrush(c), null, new Rect(0, 0, 60, 60)); var t = new RenderTargetBitmap(60, 60, 96, 96, PixelFormats.Pbgra32); t.Render(v); t.Freeze(); return t; }
+    static Color? Shown(BarWindow b) { return (Color?)Get(Get(b, "badge"), "shown"); }
     static BitmapSource Cover()
     {
         var v = new DrawingVisual(); using (var d = v.RenderOpen()) { d.DrawRectangle(new LinearGradientBrush(Colors.OrangeRed, Colors.RoyalBlue, 45), null, new Rect(0, 0, 200, 200)); d.DrawEllipse(Brushes.Gold, null, new Point(120, 120), 50, 50); }
@@ -56,7 +58,7 @@ static class BadgeShots
             int row = 0; foreach (string id in new[] { "Spotify.exe", other })
             {
                 Set(app.Media, "Current", Song(id, false)); var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40, 295, 48), true); await Task.Delay(150);
-                var badge = Get(b, "badge"); ((UIElement)Get(badge, "disc")).Visibility = Visibility.Hidden; var f = (UIElement)Flip(b); f.Visibility = Visibility.Visible; var p = (DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null);
+                var badge = Get(b, "badge"); badge.GetType().GetField("target", P).SetValue(badge, (Color?)Colors.DodgerBlue); badge.GetType().GetField("shown", P).SetValue(badge, (Color?)Colors.Crimson); badge.GetType().GetMethod("PaintFlip", P).Invoke(badge, null); ((UIElement)Get(badge, "disc")).Visibility = Visibility.Hidden; var f = (UIElement)Flip(b); f.Visibility = Visibility.Visible; var p = (DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null);
                 for (int i = 0; i <= 8; i++) { f.SetValue(p, i / 8.0); await Task.Delay(60); d.DrawImage(Draw((FrameworkElement)b.Content, 100, 48), new Rect(i % 5 * 310, (row + i / 5) * 154, 300, 144)); }
                 row += 2; b.Close();
             }
@@ -97,10 +99,16 @@ static class BadgeShots
             double a0 = Angle(b); await Task.Delay(1000); double a1 = Angle(b), turn = (a1 - a0 + 360) % 360; Ok(turn > 45 && turn < 80, id + ": turns, " + turn.ToString("0") + " degrees in a second");
             app.Media.Current.Playing = false; b.Update(); double p0 = Angle(b); await Task.Delay(500); Ok(p0 == Angle(b) && ((p0 - a1 + 360) % 360) < 15, id + ": stands still when paused, where it was");
             app.Media.Current.Playing = true; b.Update(); double r0 = Angle(b); await Task.Delay(300); double r1 = Angle(b); Ok(((r0 - p0 + 360) % 360) < 5 && ((r1 - r0 + 360) % 360) > 5, id + ": goes on from there");
-            double f0 = Phase(b); Set(app.Media, "Current", Song(id, true)); app.Media.Current.Title += " 2"; b.Update(); await Task.Delay(200); double f1 = Phase(b);
+            double f0 = Phase(b); Set(app.Media, "Current", Song(id, true)); app.Media.Current.Title += " 2"; b.Update(); await Task.Delay(900); double f1 = Phase(b);
             Ok(f0 == 0 && f1 > 0.05 && f1 < 0.95, id + ": turns over when the song changes"); await Task.Delay(700); Ok(Phase(b) == 0, id + ": and rests again");
-            b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": the same song does not turn it over"); await Task.Delay(500);
-            spin.SetValue(null, false); app.Media.Current.Title += " 3"; b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": no turning over when turned off in settings"); spin.SetValue(null, true); app.Media.Current.Playing = true; b.Update();
+            b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": the same song does not turn it over"); await Task.Delay(1000);
+            app.Media.Current.Art = Plain(Colors.Crimson); b.Update(); await Task.Delay(250); double c1 = Phase(b); await Task.Delay(800); Ok(c1 > 0.02 && c1 < 0.95 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.Crimson), id + ": a new cover turns it over at once and colours it");
+            app.Media.Current.Title += " 4"; b.Update(); await Task.Delay(200); bool waits = Phase(b) == 0; app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(250); c1 = Phase(b); await Task.Delay(800); Ok(waits && c1 > 0.02 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": the name first and the cover after: one turn, with the new colour");
+            await Task.Delay(700); Ok(Phase(b) == 0, id + ": and no second turn");
+            app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(200); Ok(Phase(b) == 0, id + ": the same cover again changes nothing");
+            app.Media.Current.Art = Plain(Colors.Gold); b.Update(); await Task.Delay(550); app.Media.Current.Art = Plain(Colors.LimeGreen); app.Media.Current.Title += " 5"; b.Update(); await Task.Delay(1800); Ok(Phase(b) == 0 && Tint.Same(Shown(b), Colors.LimeGreen), id + ": skipping fast ends on the last cover");
+            spin.SetValue(null, false); app.Media.Current.Art = Plain(Colors.Crimson); b.Update(); Ok(Tint.Same(Shown(b), Colors.Crimson), id + ": turned off in settings, the colour still changes");
+            spin.SetValue(null, false); app.Media.Current.Title += " 3"; b.Update(); await Task.Delay(800); Ok(Phase(b) == 0, id + ": no turning over when turned off in settings"); spin.SetValue(null, true); app.Media.Current.Playing = true; b.Update();
             b.Hide(); double h0 = Angle(b); await Task.Delay(300); Ok(h0 == Angle(b), id + ": stands still while hidden"); b.Close();
         }
         var bars = new List<BarWindow>(); Set(app.Media, "Current", Song("Spotify.exe", true));
