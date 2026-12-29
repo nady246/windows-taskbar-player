@@ -34,6 +34,13 @@ namespace TaskbarPlayer
         public bool OpensUp = true;
     }
 
+    /// <summary>App badge size and position relative to the cover's physical top-left (0, 0).</summary>
+    public struct BadgeLayout
+    {
+        public bool Show;
+        public double Size, Inner, Icon, X, Y, TotalWidth, TotalHeight;
+    }
+
     /// <summary>Decides where the player goes. Pure arithmetic, see docs/SPEC.md for the rules.</summary>
     public static class Layout
     {
@@ -96,6 +103,49 @@ namespace TaskbarPlayer
             int width = Math.Min(usablePx, (int)Math.Round(dip * scale));
             int left = toLeft ? edge - margin - width : edge + margin;
             return new Placement { Mode = mode, OpensUp = opensUp, Rect = new RectI(left, s.Bar.Top, left + width, s.Bar.Bottom) };
+        }
+
+        /// <summary>Computes app badge geometry relative to the cover's physical top-left; "right" is always physical right.</summary>
+        public static BadgeLayout Badge(bool taskbar, BarMode mode, double barWidth, double barHeight, double cover, bool spotify)
+        {
+            var none = new BadgeLayout { TotalWidth = cover, TotalHeight = cover };
+            if (cover <= 0 || (taskbar && mode == BarMode.Hidden)) return none;
+            if (spotify)
+            {
+                if (taskbar)
+                {
+                    if (mode != BarMode.Full || barWidth < 260 || barHeight < 44) return none;
+                    double size = Math.Min(48.0, Math.Max(44.0, barHeight - 2.0));
+                    double x = cover + 4.0, y = (cover - size) * 0.5;   // cover is centered in barHeight, so this centers the ring in barHeight
+                    return new BadgeLayout { Show = true, Size = size, Inner = 42.0, Icon = 21.0, X = x, Y = y, TotalWidth = x + size, TotalHeight = Math.Max(cover, size) };
+                }
+                else
+                {
+                    double size = 54.0, x = cover + 6.0, y = cover - size;  // bottom aligned with cover; inner 44 keeps half-height (11) clear around 22 icon
+                    return new BadgeLayout { Show = true, Size = size, Inner = 44.0, Icon = 22.0, X = x, Y = y, TotalWidth = x + size, TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
+                }
+            }
+            if (taskbar)
+            {
+                if (barHeight < 18.0) return none;
+                double size = 18.0, icon = 10.0, inner = 11.0, inset = size / 16.0;
+                double x = cover - inset - size * 0.5, y = cover - inset - size * 0.5;
+                double coverTop = (barHeight - cover) * 0.5;
+                if (coverTop + y + size > barHeight)
+                {
+                    double clamped = barHeight - coverTop - size;
+                    x += Math.Min(inset, y - clamped);                   // keep overlap modest if a short bar pushes the badge up
+                    y = clamped;
+                }
+                if (coverTop + y < 0) y = -coverTop;
+                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
+            }
+            else
+            {
+                double size = 34.0, icon = 18.0, inner = 20.0, inset = size / 16.0;
+                double x = cover - inset - size * 0.5, y = cover - inset - size * 0.5;
+                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) };
+            }
         }
     }
 }

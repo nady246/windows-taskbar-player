@@ -15,11 +15,13 @@ namespace TaskbarPlayer
 
         readonly App app;
         readonly Border back, art;
+        readonly Canvas artHost;
+        readonly AppBadge badge;
         readonly TextBlock title, artist;
         readonly StackPanel texts;
         readonly Button open, add, toggle, next, close;
         readonly Grid root;
-        double height;
+        double height, artSize = 32;
         int entered, pressed;
 
         public BarWindow(App app)
@@ -32,14 +34,17 @@ namespace TaskbarPlayer
 
             back = new Border { CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 4, 0, 4) };
             back.SetResourceReference(Border.BackgroundProperty, "Clear");
-            art = Ui.Art(32, 4); art.Margin = new Thickness(4, 0, 4, 0);
+            art = Ui.Art(32, 4);
+            badge = new AppBadge { Visibility = Visibility.Collapsed };
+            artHost = new Canvas { Width = 32, Height = 32, Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+            artHost.Children.Add(art); artHost.Children.Add(badge);
             title = Ui.Text(12, true, false); artist = Ui.Text(11, false, true);
             texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
             texts.Children.Add(title); texts.Children.Add(artist);
 
             var face = new Grid();
             face.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); face.ColumnDefinitions.Add(new ColumnDefinition());
-            face.Children.Add(art); Grid.SetColumn(texts, 1); face.Children.Add(texts);
+            face.Children.Add(artHost); Grid.SetColumn(texts, 1); face.Children.Add(texts);
             open = new Button { Style = Ui.Style("Btn"), Content = face, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             open.Click += delegate { app.ToggleFlyout(this, false); };
 
@@ -81,16 +86,18 @@ namespace TaskbarPlayer
             State = s;
             if (!wanted || !s.Visible) { if (IsVisible) Hide(); return; }
             RectI r = s.Placement.Rect;
-            double h = r.Height / s.Scale;
-            if (h != height)
+            double scale = s.Scale > 0 ? s.Scale : 1.0;
+            double h = r.Height / scale;
+            BarMode m = s.Placement.Mode;
+            double a = Math.Max(16, Math.Min(m == BarMode.Mini ? 32 : 40, h - 16));
+            if (h != height || a != artSize)
             {
-                height = h;
-                double a = Math.Max(16, Math.Min(40, h - 16)), b = Math.Max(20, Math.Min(36, h - 14));
+                height = h; artSize = a;
+                double b = Math.Max(20, Math.Min(36, h - 14));
                 art.Width = art.Height = a; ((TextBlock)art.Child).FontSize = a * 0.45;
                 add.Height = toggle.Height = next.Height = close.Height = open.Height = b + 6;
                 artist.Visibility = h < 36 ? Visibility.Collapsed : Visibility.Visible;     // one line on a small taskbar
             }
-            BarMode m = s.Placement.Mode;
             texts.Visibility = close.Visibility = m == BarMode.Full ? Visibility.Visible : Visibility.Collapsed;
             toggle.Visibility = next.Visibility = m == BarMode.Mini ? Visibility.Collapsed : Visibility.Visible;
             Update();
@@ -107,11 +114,32 @@ namespace TaskbarPlayer
         public void Update()
         {
             NowPlaying n = app.Media.Current;
-            bool full = State != null && State.Placement.Mode == BarMode.Full;
+            BarMode mode = State != null ? State.Placement.Mode : (texts.Visibility == Visibility.Visible ? BarMode.Full : BarMode.Compact);
+            double scale = State != null && State.Scale > 0 ? State.Scale : 1.0;
+            double barW = State != null ? State.Placement.Rect.Width / scale : (ActualWidth > 0 ? ActualWidth : Width);
+            double barH = height > 0 ? height : (ActualHeight > 0 ? ActualHeight : Height);
+            bool full = mode == BarMode.Full;
             Ui.SetArt(art, n == null ? null : n.Art);
+            BadgeLayout bl = n != null ? Layout.Badge(true, mode, barW, barH, artSize, n.IsSpotify) : new BadgeLayout { TotalWidth = artSize, TotalHeight = artSize };
+            artHost.Width = bl.TotalWidth; artHost.Height = artSize;
+            artHost.Margin = mode == BarMode.Mini
+                ? new Thickness(Math.Max(0, (barW - bl.TotalWidth) * 0.5), 0, 0, 0)
+                : new Thickness(4, 0, bl.Show ? 0 : 4, 0);
+            if (bl.Show)
+            {
+                badge.Configure(bl.Size, bl.Inner, bl.Icon);
+                Canvas.SetLeft(badge, bl.X); Canvas.SetTop(badge, bl.Y);
+                badge.Visibility = Visibility.Visible;
+                badge.Set(n.Icon, n.IsSpotify, n.Playing);
+            }
+            else
+            {
+                badge.Visibility = Visibility.Collapsed;
+                badge.Set(null, false, false);
+            }
             Ui.SetText(title, n == null ? S.Nothing : n.Title, true);
             Ui.SetText(artist, n == null ? "" : (n.Artist.Length > 0 ? n.Artist : n.AppName), true);
-            artist.Visibility = height >= 36 && artist.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            artist.Visibility = barH >= 36 && artist.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             Ui.Name(open, n == null ? S.Open : n.Title + (n.Artist.Length > 0 ? " – " + n.Artist : ""));
             bool playing = n != null && n.Playing;
             toggle.Content = playing ? Ui.Pause : Ui.Play; Ui.Name(toggle, playing ? S.Pause : S.Play);

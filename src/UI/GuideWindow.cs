@@ -40,13 +40,16 @@ namespace TaskbarPlayer
         bool welcomeAsk, welcomeLive;
         Action onWelcomeDone;
 
-        string activeClientId, failedCopy, statusMsg, retryCheckId, approveError, lastWrongHash;
+        string activeClientId, failedCopy, statusMsg, retryCheckId, approveError, lastWrongHash, checkingId;
+        int lastWrongAt;
         bool checking, showPasteBox, approveChecking, retrySavedCheck, startedConnect;
+        TextBox pasteBox;
         CancellationTokenSource checkCts;
         Task lastConnect;
         int connectGen, pulseStep;
 
         public IntPtr Handle { get { return handle; } }
+        public TaskbarState Anchor { get { return anchor; } }
         public GuidePage Page { get { return page; } }
         public bool IsWelcome { get { return page == GuidePage.Welcome; } }
 
@@ -147,6 +150,57 @@ namespace TaskbarPlayer
             if (checking || (page == GuidePage.Approve && string.IsNullOrEmpty(approveError))) pulse.Start();
         }
 
+        public void Reanchor(TaskbarState state)
+        {
+            if (closed || dragging || state == null || state.Placement == null) return;
+            RectI newWork = Work(state.Taskbar);
+            bool same = anchor != null && anchor.Taskbar == state.Taskbar && work.Same(newWork)
+                && anchor.Scale == state.Scale
+                && anchor.Placement.Mode == state.Placement.Mode
+                && anchor.Placement.OpensUp == state.Placement.OpensUp
+                && anchor.Placement.Rect.Same(state.Placement.Rect);
+
+            if (userMoved)
+            {
+                RectI me;
+                if (!IsVisible || Native.IsIconic(handle) || (Native.GetWindowRect(handle, out me) && OnAnyWorkArea(me)))
+                {
+                    if (!same) { anchor = state; work = newWork; }
+                    UpdateMaxHeight(Work(handle), DpiScale(handle));
+                    return;
+                }
+                userMoved = false;
+                same = false;
+            }
+            if (same) return;
+
+            anchor = state;
+            work = newWork;
+            double scale = state.Scale > 0 ? state.Scale : 1.0;
+            UpdateMaxHeight(work, scale);
+            if (!IsVisible || Native.IsIconic(handle)) return;
+            RectI cur; Native.GetWindowRect(handle, out cur);
+            RectI r = work.IsEmpty ? state.Placement.Rect : Layout.Panel(work, state.Placement.Rect, state.Placement.Mode == BarMode.Hidden, state.Placement.OpensUp, scale, cur.Width, cur.Height);
+            Native.SetWindowPos(handle, IntPtr.Zero, r.Left, r.Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        }
+
+        static bool OnAnyWorkArea(RectI r)
+        {
+            if (r.IsEmpty) return false;
+            bool on = false;
+            Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr mon, IntPtr hdc, ref RectI clip, IntPtr data)
+            {
+                var mi = new Native.MONITORINFO { cbSize = 40 };
+                if (Native.GetMonitorInfo(mon, ref mi))
+                {
+                    RectI w = mi.rcWork;
+                    if (r.Left < w.Right && r.Right > w.Left && r.Top < w.Bottom && r.Bottom > w.Top) { on = true; return false; }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return on;
+        }
+
         void UpdateMaxHeight(RectI w, double scale)
         {
             if (scale <= 0) scale = 1.0;
@@ -213,6 +267,7 @@ namespace TaskbarPlayer
             pulse.Stop();
             SetListening(false);
             CancelCheck();
+            if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
             if (startedConnect && app.Spotify.Connecting) app.Spotify.CancelConnect();
             FinishWelcome();
             base.OnClosed(e);
@@ -236,7 +291,7 @@ namespace TaskbarPlayer
         void CancelCheck()
         {
             if (checkCts != null) { checkCts.Cancel(); checkCts.Dispose(); checkCts = null; }
-            checking = false;
+            checking = false; checkingId = null;
         }
 
         // ---- rendering (pure UI, safe for self-test without displaying the window) ----
@@ -342,10 +397,10 @@ namespace TaskbarPlayer
             body.Children.Add(DrawingStep2());
             AddManualCopyIfNeeded();
             if (checking) body.Children.Add(WaitingRow(S.Checking));
-            body.Children.Add(PrimaryBtn(S.DoneNext, delegate { failedCopy = null; statusMsg = null; retryCheckId = null; ShowPage(GuidePage.Step3); }));
+            body.Children.Add(PrimaryBtn(S.DoneNext, GoStep3));
             var links = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             links.Children.Add(CopyAgainLink(SpotifyClient.RedirectUri));
-            links.Children.Add(LinkBtn(S.Back, delegate { failedCopy = null; ShowPage(GuidePage.Step1); }));
+            links.Children.Add(LinkBtn(S.Back, GoStep1));
             body.Children.Add(links);
         }
 
@@ -363,36 +418,41 @@ namespace TaskbarPlayer
                 if (!string.IsNullOrEmpty(retryCheckId))
                 {
                     string id = retryCheckId;
-                    body.Children.Add(PrimaryBtn(S.TryAgain, delegate { var t = VerifyCandidateAsync(id); }));
+                    body.Children.Add(PrimaryBtn(S.TryAgain, delegate { var t = VerifyCandidateAsync(id, false); }));
                 }
             }
 
-            if (!showPasteBox)
+            TextBox box = null;
+            if (showPasteBox)
             {
-                var links = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-                links.Children.Add(LinkBtn(S.PasteLink, delegate { showPasteBox = true; Render(); }));
-                body.Children.Add(links);
-                return null;
+                if (pasteBox == null)
+                {
+                    pasteBox = new TextBox
+                    {
+                        MaxLength = 256, FontSize = 15, Padding = new Thickness(10, 8, 10, 8), MinHeight = 40,
+                        FlowDirection = FlowDirection.LeftToRight, BorderThickness = new Thickness(1.5),
+                        Margin = new Thickness(0, 10, 0, 0)
+                    };
+                    pasteBox.SetResourceReference(Control.BackgroundProperty, "Card");
+                    pasteBox.SetResourceReference(Control.ForegroundProperty, "Fg");
+                    pasteBox.SetResourceReference(Control.BorderBrushProperty, "Fg");
+                    pasteBox.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
+                    AutomationProperties.SetName(pasteBox, "Client ID");
+                    pasteBox.TextChanged += delegate
+                    {
+                        string id = SpotifyClient.ClientIdIn(pasteBox.Text);
+                        if (id != null) { var t = VerifyCandidateAsync(id, false); }
+                    };
+                }
+                body.Children.Add(pasteBox);
+                box = pasteBox;
             }
 
-            var box = new TextBox
-            {
-                MaxLength = 256, FontSize = 15, Padding = new Thickness(10, 8, 10, 8), MinHeight = 40,
-                FlowDirection = FlowDirection.LeftToRight, BorderThickness = new Thickness(1.5),
-                Margin = new Thickness(0, 10, 0, 0)
-            };
-            box.SetResourceReference(Control.BackgroundProperty, "Card");
-            box.SetResourceReference(Control.ForegroundProperty, "Fg");
-            box.SetResourceReference(Control.BorderBrushProperty, "Fg");
-            box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
-            AutomationProperties.SetName(box, "Client ID");
-            box.TextChanged += delegate
-            {
-                if (checking) return;
-                string id = SpotifyClient.ClientIdIn(box.Text);
-                if (id != null) { var t = VerifyCandidateAsync(id); }
-            };
-            body.Children.Add(box);
+            var links = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            links.Children.Add(LinkBtn(S.OpenAgain, delegate { App.OpenUrl(DashboardUrl); }));
+            links.Children.Add(LinkBtn(S.Back, GoStep2));
+            if (!showPasteBox) links.Children.Add(LinkBtn(S.PasteLink, delegate { showPasteBox = true; Render(); }));
+            body.Children.Add(links);
             return box;
         }
 
@@ -460,17 +520,37 @@ namespace TaskbarPlayer
 
         void GoFromStart()
         {
+            CancelCheck();
+            SetListening(false);
             failedCopy = TryCopy(AppNameText) ? null : AppNameText;
             statusMsg = null; retryCheckId = null; showPasteBox = false;
+            if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
             App.OpenUrl(CreateUrl);
             ShowPage(GuidePage.Step1);
-            SetListening(true);
+        }
+
+        void GoStep1()
+        {
+            CancelCheck();
+            SetListening(false);
+            failedCopy = TryCopy(AppNameText) ? null : AppNameText;
+            ShowPage(GuidePage.Step1);
         }
 
         void GoStep2()
         {
             failedCopy = TryCopy(SpotifyClient.RedirectUri) ? null : SpotifyClient.RedirectUri;
+            statusMsg = null; retryCheckId = null;
             ShowPage(GuidePage.Step2);
+            SetListening(true);
+        }
+
+        void GoStep3()
+        {
+            failedCopy = null; statusMsg = null; retryCheckId = null; lastWrongHash = null;      // asked for, so checked even right after a refusal
+            ShowPage(GuidePage.Step3);
+            SetListening(true);
+            OnClipboardUpdate();
         }
 
         void GoFix()
@@ -484,49 +564,52 @@ namespace TaskbarPlayer
 
         async void OnClipboardUpdate()
         {
-            if (closed || checking) return;
-            if (page != GuidePage.Step1 && page != GuidePage.Step2 && page != GuidePage.Step3) return;
+            if (closed || (page != GuidePage.Step2 && page != GuidePage.Step3)) return;
             string text = await ReadClipboardAsync();
-            if (closed || checking) return;
-            if (page != GuidePage.Step1 && page != GuidePage.Step2 && page != GuidePage.Step3) return;
+            if (closed || (page != GuidePage.Step2 && page != GuidePage.Step3)) return;
             string id = SpotifyClient.ClientIdIn(text);
             if (id == null) return;
-            await VerifyCandidateAsync(id);
+            await VerifyCandidateAsync(id, true);
         }
 
-        async Task VerifyCandidateAsync(string id)
+        async Task VerifyCandidateAsync(string id, bool fromClipboard)
         {
-            if (closed || checking || string.IsNullOrEmpty(id)) return;
+            if (closed || string.IsNullOrEmpty(id)) return;
+            if (checking && string.Equals(id, checkingId, StringComparison.OrdinalIgnoreCase)) return;
             string hash = Hash(id);
-            if (hash == lastWrongHash) return;
+            if (fromClipboard && hash == lastWrongHash && (uint)unchecked(Environment.TickCount - lastWrongAt) < 3000) return;
 
             CancelCheck();
-            checking = true; statusMsg = null; retryCheckId = null;
+            checking = true; checkingId = id; statusMsg = null; retryCheckId = null;
             var cts = checkCts = new CancellationTokenSource();
             Render();
 
-            bool valid = false, networkError = false, cancelled = false;
+            bool valid = false, cancelled = false;
+            SpotifyException err = null;
             try { valid = await app.Spotify.CheckClientAsync(id, cts.Token); }
             catch (SpotifyException e)
             {
-                if (e.Error == SpotifyError.Cancelled || cts.IsCancellationRequested) cancelled = true;
-                else networkError = true;
+                if (e.Error == SpotifyError.Cancelled || checkCts != cts) cancelled = true;
+                else err = e;
             }
-            catch (Exception) { networkError = true; }
+            catch (Exception) { err = new SpotifyException(SpotifyError.Unknown); }
 
             if (closed || cancelled || checkCts != cts) return;
-            checking = false;
+            checking = false; checkingId = null;
+            if (page != GuidePage.Step2 && page != GuidePage.Step3) return;
 
-            if (networkError)
+            if (err != null)
             {
+                if (page == GuidePage.Step2) { Render(); return; }
                 retryCheckId = id;
-                statusMsg = S.Error(new SpotifyException(SpotifyError.Network));
+                statusMsg = S.Error(err);
                 ShowPage(GuidePage.Step3);
                 return;
             }
             if (!valid)
             {
-                lastWrongHash = hash;
+                lastWrongHash = hash; lastWrongAt = Environment.TickCount;
+                if (page == GuidePage.Step2) { Render(); return; }
                 statusMsg = S.WrongId;
                 retryCheckId = null;
                 ShowPage(GuidePage.Step3);
@@ -550,10 +633,11 @@ namespace TaskbarPlayer
             try { valid = await app.Spotify.CheckClientAsync(savedId, cts.Token); }
             catch (SpotifyException e)
             {
-                if (e.Error == SpotifyError.Cancelled || cts.IsCancellationRequested) cancelled = true;
-                else networkError = true;
+                if (e.Error == SpotifyError.Cancelled || checkCts != cts) cancelled = true;
+                else if (e.Error == SpotifyError.Network) networkError = true;
+                else valid = true;          // unexpected answer: let the real sign-in decide
             }
-            catch (Exception) { networkError = true; }
+            catch (Exception) { valid = true; }
 
             if (closed || cancelled || checkCts != cts) return;
             approveChecking = false;
@@ -581,6 +665,7 @@ namespace TaskbarPlayer
             activeClientId = id;
             approveChecking = false; approveError = null; retrySavedCheck = false;
             int gen = ++connectGen;
+            SetListening(false);
             ShowPage(GuidePage.Approve);
 
             if (lastConnect != null && !lastConnect.IsCompleted)
@@ -592,7 +677,7 @@ namespace TaskbarPlayer
 
             bool wasConnected = app.Spotify.IsConnected;
             startedConnect = true;
-            lastConnect = app.Spotify.ConnectAsync(id);
+            lastConnect = app.Spotify.SignInAsync(id);
             await lastConnect;
             if (closed || gen != connectGen) return;
             startedConnect = false;
@@ -601,6 +686,7 @@ namespace TaskbarPlayer
             if (ok)
             {
                 SetListening(false);
+                if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
                 if (app.Settings.SpotifyLater) { app.Settings.SpotifyLater = false; app.Settings.Save(); }
                 if (app.Media.Current != null && app.Media.Current.IsSpotify)
                 {
@@ -609,6 +695,7 @@ namespace TaskbarPlayer
                     app.OpenQueue(target);
                     return;
                 }
+                var ignored = app.Spotify.RefreshAsync();
                 ShowPage(GuidePage.Done);
                 return;
             }

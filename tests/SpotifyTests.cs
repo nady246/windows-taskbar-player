@@ -909,6 +909,42 @@ namespace TaskbarPlayer.Tests
             var netClient = new SpotifyClient(new MemoryTokenStore(null), netHandler, clock.UtcNow);
             ExpectSpotifyError(() => WaitTask(netClient.CheckClientAsync(id, CancellationToken.None), "check offline"),
                 SpotifyError.Network, "no network => Network");
+
+            int rateCalls = 0;
+            var rateHandler = new FakeHandler((req, rec, ct) =>
+            {
+                Interlocked.Increment(ref rateCalls);
+                var resp = new HttpResponseMessage((HttpStatusCode)429);
+                resp.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(15));
+                return Task.FromResult(resp);
+            });
+            var rateClient = new SpotifyClient(new MemoryTokenStore(null), rateHandler, clock.UtcNow);
+            ExpectSpotifyError(() => WaitTask(rateClient.CheckClientAsync(id, CancellationToken.None), "check 429"),
+                SpotifyError.Unknown, "429 => Unknown");
+            ExpectSpotifyError(() => WaitTask(rateClient.CheckClientAsync(id, CancellationToken.None), "check 429 blocked"),
+                SpotifyError.Unknown, "blocked during Retry-After => Unknown");
+            T.Eq(1, rateCalls, "blocked CheckClientAsync did not hit server");
+
+            var weirdHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(JsonResponse(HttpStatusCode.BadRequest, "{\"error\":\"invalid_request\"}")));
+            var weirdClient = new SpotifyClient(new MemoryTokenStore(null), weirdHandler, clock.UtcNow);
+            ExpectSpotifyError(() => WaitTask(weirdClient.CheckClientAsync(id, CancellationToken.None), "check unexpected 400"),
+                SpotifyError.Unknown, "unexpected 400 => Unknown");
+
+            var okStatusHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(JsonResponse(HttpStatusCode.Forbidden, "{}")));
+            var okStatusClient = new SpotifyClient(new MemoryTokenStore(null), okStatusHandler, clock.UtcNow);
+            ExpectSpotifyError(() => WaitTask(okStatusClient.CheckClientAsync(id, CancellationToken.None), "check 403"),
+                SpotifyError.Unknown, "403 => Unknown");
+
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var cancelHandler = new FakeHandler((req, rec, ct) => { ct.ThrowIfCancellationRequested(); return Task.FromResult(JsonResponse(HttpStatusCode.OK, "{}")); });
+                var cancelClient = new SpotifyClient(new MemoryTokenStore(null), cancelHandler, clock.UtcNow);
+                ExpectSpotifyError(() => WaitTask(cancelClient.CheckClientAsync(id, cts.Token), "check cancelled"),
+                    SpotifyError.Cancelled, "cancelled => Cancelled");
+            }
         }
 
         // --- Helpers ---

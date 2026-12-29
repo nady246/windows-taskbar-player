@@ -23,7 +23,8 @@ namespace TaskbarPlayer
         readonly Dictionary<string, BitmapImage> covers = new Dictionary<string, BitmapImage>();
         readonly DockPanel main = new DockPanel();
         readonly StackPanel settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
-        readonly Border art; readonly TextBlock title, artist, source, elapsed, total, startupNote;
+        readonly Border art; readonly Canvas artHost; readonly AppBadge badge; readonly StackPanel texts;
+        readonly TextBlock title, artist, source, elapsed, total, startupNote;
         readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
         readonly ScrollViewer scroll, settingsScroll;
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -44,16 +45,19 @@ namespace TaskbarPlayer
 
             // header
             art = Ui.Art(76, 6);
+            badge = new AppBadge { Visibility = Visibility.Collapsed };
+            artHost = new Canvas { Width = 76, Height = 76, FlowDirection = FlowDirection.LeftToRight, VerticalAlignment = VerticalAlignment.Top };
+            artHost.Children.Add(art); artHost.Children.Add(badge);
             title = Ui.Text(15, true, false); title.TextWrapping = TextWrapping.Wrap; title.MaxHeight = 42;
             artist = Ui.Text(13, false, true); source = Ui.Text(11, false, true); source.Margin = new Thickness(0, 3, 0, 0);
-            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
+            texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
             texts.Children.Add(title); texts.Children.Add(artist); texts.Children.Add(source);
             add = Ui.Icon(Ui.Add, S.AddLiked, 34, 34, delegate { app.Like(null); });
             var gear = Ui.Icon(Ui.Gear, S.SettingsTitle, 34, 34, delegate { ShowPage(true); });
             var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(add);
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition()); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            head.Children.Add(art); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
+            head.Children.Add(artHost); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
             DockPanel.SetDock(head, Dock.Top); main.Children.Add(head);
 
             keySeek = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -102,6 +106,7 @@ namespace TaskbarPlayer
             settings.Children.Add(startupNote);
             settings.Children.Add(Toggle(S.HideIdle, app.Settings.HideWhenIdle, delegate(bool v) { app.Settings.HideWhenIdle = v; app.SettingsChanged(); }));
             settings.Children.Add(Toggle(S.AllMonitors, app.Settings.AllMonitors, delegate(bool v) { app.Settings.AllMonitors = v; app.SettingsChanged(); }));
+            settings.Children.Add(Toggle(S.SpinDisc, AppBadge.Spins, delegate(bool v) { app.Settings.SpinDisc = v; app.SettingsChanged(); Update(); }));
             settings.Children.Add(Rule()); settings.Children.Add(spotifyBox); settings.Children.Add(Rule());
             var last = new WrapPanel(); settings.Children.Add(last);
             var quit = Wide(S.CloseApp, delegate { app.Quit(); }); quit.Margin = new Thickness(0, 0, 6, 0); last.Children.Add(quit);
@@ -217,6 +222,21 @@ namespace TaskbarPlayer
             NowPlaying n = app.Media.Current;
             bool left = !S.He;
             Ui.SetArt(art, n == null ? null : n.Art);
+            BadgeLayout bl = n != null ? Layout.Badge(false, BarMode.Full, 0, 0, 76, n.IsSpotify) : new BadgeLayout { TotalWidth = 76, TotalHeight = 76 };
+            artHost.Width = bl.TotalWidth; artHost.Height = bl.TotalHeight;
+            texts.Margin = new Thickness(12, 0, 6, Math.Max(0, bl.TotalHeight - 76));
+            if (bl.Show)
+            {
+                badge.Configure(bl.Size, bl.Inner, bl.Icon);
+                Canvas.SetLeft(badge, bl.X); Canvas.SetTop(badge, bl.Y);
+                badge.Visibility = Visibility.Visible;
+                badge.Set(n.Icon, n.IsSpotify, n.Playing);
+            }
+            else
+            {
+                badge.Visibility = Visibility.Collapsed;
+                badge.Set(null, false, false);
+            }
             Ui.SetText(title, n == null ? S.Nothing : n.Title, left);
             Ui.SetText(artist, n == null ? "" : n.Artist, left);
             Ui.SetText(source, n == null ? "" : n.AppName, left);
@@ -290,26 +310,18 @@ namespace TaskbarPlayer
                     lists.Children.Add(Wide(S.Reconnect, delegate { app.ConnectSpotify(anchor); }));
                 if (sp.Connecting) { lists.Children.Add(Para(S.Connecting)); lists.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); }
                 if (sp.JumpingTo != null) lists.Children.Add(Para(S.Jumping));
-                bool hidePrompt = !sp.IsConnected && !hasId && app.Settings.SpotifyLater;
+                bool hidePrompt = !sp.IsConnected && app.Settings.SpotifyLater;
                 if (!hidePrompt)
                 {
                     lists.Children.Add(Heading(S.UpNext));
                     if (!sp.IsConnected)
                     {
-                        if (hasId)
-                        {
-                            lists.Children.Add(Para(S.ApproveAgain));
-                            lists.Children.Add(Wide(S.ReconnectAgain, delegate { app.ConnectSpotify(anchor); }));
-                        }
-                        else
-                        {
-                            lists.Children.Add(Para(S.QueueNeeds));
-                            var row = new WrapPanel();
-                            var b = Wide(S.Connect, delegate { app.ConnectSpotify(anchor); }); b.Margin = new Thickness(0, 0, 8, 0);
-                            var later = Quiet(S.NotNow, delegate { app.Settings.SpotifyLater = true; app.Settings.Save(); Update(); });
-                            row.Children.Add(b); row.Children.Add(later);
-                            lists.Children.Add(row);
-                        }
+                        lists.Children.Add(Para(hasId ? S.ApproveAgain : S.QueueNeeds));
+                        var row = new WrapPanel();
+                        var b = Wide(hasId ? S.ReconnectAgain : S.Connect, delegate { app.ConnectSpotify(anchor); }); b.Margin = new Thickness(0, 0, 8, 0);
+                        var later = Quiet(S.NotNow, delegate { app.Settings.SpotifyLater = true; app.Settings.Save(); Update(); });
+                        row.Children.Add(b); row.Children.Add(later);
+                        lists.Children.Add(row);
                     }
                     else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
                     else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));

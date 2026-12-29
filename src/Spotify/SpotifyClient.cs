@@ -98,12 +98,16 @@ namespace TaskbarPlayer
                 { "redirect_uri", RedirectUri }, { "code_verifier", new string('a', 64) } };
             Reply r;
             try { r = await Send(HttpMethod.Post, TokenUrl, form, null, ct).ConfigureAwait(false); }
-            catch (SpotifyException e) { if (e.Error == SpotifyError.Cancelled) throw; throw new SpotifyException(SpotifyError.Network); }
+            catch (SpotifyException e)
+            {
+                if (e.Error == SpotifyError.Cancelled || e.Error == SpotifyError.Network) throw;
+                throw new SpotifyException(SpotifyError.Unknown);
+            }
             var o = Json(r.Body) as IDictionary<string, object>;
             string error = Str(o, "error");
             if (r.Status == 400 && error == "invalid_grant") return true;
             if (r.Status == 400 && error == "invalid_client") return false;
-            throw new SpotifyException(SpotifyError.Network);
+            throw new SpotifyException(r.Status >= 500 ? SpotifyError.Network : SpotifyError.Unknown);
         }
 
         // ---- sign-in ----

@@ -58,7 +58,7 @@ namespace TaskbarPlayer
         void Begin(bool byUser)
         {
             Ui.LoadStyles(this);
-            Settings = Settings.Load(); S.Use(Settings.Language);
+            Settings = Settings.Load(); S.Use(Settings.Language); AppBadge.Spin = Settings.SpinDisc;
             Media = new MediaService(Dispatcher); Spotify = new SpotifyService();
             flyout = new FlyoutWindow(this);
             watcher = new TaskbarWatcher();
@@ -67,6 +67,11 @@ namespace TaskbarPlayer
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     states = s; Arrange();
+                    if (guide != null)
+                    {
+                        TaskbarState target = StateFor(guide.Anchor);
+                        if (target != null) guide.Reanchor(target);
+                    }
                     if (byUser && !Settings.Welcomed && !welcomeStarted)
                     {
                         TaskbarState p = Primary();
@@ -94,15 +99,23 @@ namespace TaskbarPlayer
             var s = await AutoStart.GetAsync();
             if (Settings.Welcomed || guide != null) return;
             bool ask = s == global::Windows.ApplicationModel.StartupTaskState.Disabled;
-            guide = new GuideWindow(this);
-            guide.Closed += delegate { guide = null; };
-            guide.OpenWelcome(Primary() ?? primary, ask, delegate { Settings.Welcomed = true; Settings.Save(); });
+            var g = new GuideWindow(this);
+            guide = g;
+            g.Closed += delegate { if (guide == g) guide = null; };
+            g.OpenWelcome(Primary() ?? primary, ask, delegate { Settings.Welcomed = true; Settings.Save(); });
         }
 
         TaskbarState Primary()
         {
             foreach (TaskbarState s in states) if (s.Primary) return s;
             return null;
+        }
+
+        TaskbarState StateFor(TaskbarState current)
+        {
+            if (current != null)
+                foreach (TaskbarState s in states) if (s.Taskbar == current.Taskbar) return s;
+            return Primary();
         }
 
         void OnPreference(object o, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke(new Action(delegate { Ui.ApplyTheme(this); watcher.Refresh(); })); }
@@ -158,7 +171,7 @@ namespace TaskbarPlayer
             bars.Clear(); Arrange(); ShowPanel();
         }
 
-        public void SettingsChanged() { Settings.Save(); Arrange(); }
+        public void SettingsChanged() { Settings.Save(); AppBadge.Spin = Settings.SpinDisc; Arrange(); }
 
         public void ToggleFlyout(BarWindow from, bool settings)
         {
@@ -192,7 +205,7 @@ namespace TaskbarPlayer
         {
             if (guide != null)
             {
-                if (!guide.IsWelcome)
+                if (!guide.IsWelcome && !startOver)
                 {
                     if (guide.WindowState == WindowState.Minimized) guide.WindowState = WindowState.Normal;
                     guide.Activate(); Native.SetForegroundWindow(guide.Handle);
@@ -203,9 +216,10 @@ namespace TaskbarPlayer
             flyout.CloseIt();
             TaskbarState target = from ?? Primary();
             string saved = startOver ? null : SpotifyClient.ClientIdIn(Settings.SpotifyClientId);
-            guide = new GuideWindow(this);
-            guide.Closed += delegate { guide = null; };
-            guide.OpenSpotify(target, saved);
+            var g = new GuideWindow(this);
+            guide = g;
+            g.Closed += delegate { if (guide == g) guide = null; };
+            g.OpenSpotify(target, saved);
         }
 
         public async void Like(BarWindow from)

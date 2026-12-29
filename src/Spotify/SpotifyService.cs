@@ -181,7 +181,7 @@ namespace TaskbarPlayer
 
         public Task<bool> CheckClientAsync(string id, CancellationToken ct) { return client.CheckClientAsync(id, ct); }
 
-        public async Task ConnectAsync(string clientId)
+        public async Task SignInAsync(string clientId)
         {
             if (Connecting) return;
             connecting = new CancellationTokenSource(); Error = null; Notice = null; AuthorizeUrl = null; Raise();
@@ -190,6 +190,12 @@ namespace TaskbarPlayer
             catch (Exception e) { Log.Write("spotify connect", e); ConnectFailed(new SpotifyException(SpotifyError.Unknown)); }
             finally { AuthorizeUrl = null; connecting.Dispose(); connecting = null; }
             Raise();
+        }
+
+        public async Task ConnectAsync(string clientId)
+        {
+            if (Connecting) return;
+            await SignInAsync(clientId);
             if (IsConnected && Error == null && Notice == null) await RefreshAsync();
         }
 

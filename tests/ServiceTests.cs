@@ -102,6 +102,9 @@ namespace TaskbarPlayer.Tests
 
                 System.IO.File.WriteAllText(existing, "{\"AllMonitors\":true}");
                 T.Ok(Settings.Load(existing).AllMonitors, "settings: existing file with AllMonitors=true stays true");
+                T.Ok(Settings.Load(existing).SpinDisc == null, "settings: the disc follows Windows until chosen");
+                System.IO.File.WriteAllText(existing, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new Settings { SpinDisc = true }));
+                T.Ok(Settings.Load(existing).SpinDisc == true, "settings: a chosen disc setting is kept");
             }
             finally { if (System.IO.File.Exists(existing)) System.IO.File.Delete(existing); }
         }
@@ -162,6 +165,24 @@ namespace TaskbarPlayer.Tests
             Task old1 = s.RefreshAsync(); while (w.Queues == 0) await Task.Delay(5);
             s.Disconnect(); await client.ConnectAsync("id", Approve, CancellationToken.None); again = s.RefreshAsync(); hold.SetResult(true); await old1; await again;
             T.Ok(s.IsConnected && s.Queue != null && s.Queue.Count == 1 && w.Queues == 2, "connected again during an old request: the queue is loaded");
+
+            var oldOpener = App.Opener;
+            try
+            {
+                App.Opener = Approve;
+                var qHold = new TaskCompletionSource<bool>();
+                w = new Web { Hold = qHold.Task, NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"expires_in\":3600}" };
+                st = new Store { Json = null }; s = New(w, st); int raised = 0; s.Changed += delegate { raised++; };
+                await s.SignInAsync("id");
+                T.Ok(s.IsConnected && s.Error == null && s.Notice == null && w.Queues == 0 && s.Queue == null && raised >= 2, "SignInAsync signs in and raises without waiting for RefreshAsync");
+                qHold.SetResult(true);
+
+                w = new Web { NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"expires_in\":3600}" };
+                st = new Store { Json = null }; s = New(w, st);
+                await s.ConnectAsync("id");
+                T.Ok(s.IsConnected && w.Queues == 1 && s.Queue != null && s.Queue.Count == 1, "ConnectAsync signs in and refreshes");
+            }
+            finally { App.Opener = oldOpener; }
         }
     }
 }

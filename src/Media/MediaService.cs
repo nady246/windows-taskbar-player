@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -13,7 +14,7 @@ namespace TaskbarPlayer
     {
         public string AppId, AppName, Title, Artist;
         public bool Playing, CanToggle, CanNext, CanPrevious, CanSeek;
-        public BitmapSource Art;
+        public BitmapSource Art, Icon;
         public TimeSpan Position, Duration;
         public DateTime PositionAt;            // UTC time at which Position was true
         public double Rate = 1.0;
@@ -44,6 +45,8 @@ namespace TaskbarPlayer
         readonly Dispatcher ui;
         readonly DispatcherTimer poll;
         readonly Dictionary<string, string> names = new Dictionary<string, string>();
+        readonly Dictionary<string, BitmapSource> icons = new Dictionary<string, BitmapSource>();
+        readonly HashSet<string> iconLoading = new HashSet<string>();
         GlobalSystemMediaTransportControlsSessionManager manager;
         readonly List<GlobalSystemMediaTransportControlsSession> hooked = new List<GlobalSystemMediaTransportControlsSession>();
         GlobalSystemMediaTransportControlsSession session;
@@ -180,6 +183,7 @@ namespace TaskbarPlayer
                 if (art != null || !sameTrack) n.Art = art;
                 artKey = n.Key;
             }
+            n.Icon = IconOf(n.AppId);
             Publish(n);
         }
 
@@ -251,6 +255,38 @@ namespace TaskbarPlayer
             }
             names[id] = name;
             return name;
+        }
+
+        BitmapSource IconOf(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            BitmapSource icon;
+            if (icons.TryGetValue(id, out icon)) return icon;
+            if (iconLoading.Add(id))
+            {
+                // shell:AppsFolder COM needs STA, and icon reads must not stall playback updates
+                try
+                {
+                    var t = new Thread(delegate()
+                    {
+                        BitmapSource loaded = Native.AppIcon(id);
+                        ui.BeginInvoke(new Action(delegate
+                        {
+                            iconLoading.Remove(id);
+                            icons[id] = loaded;         // failures (null) stay cached too
+                            if (loaded != null && Current != null && Current.AppId == id)
+                            {
+                                Current.Icon = loaded;
+                                var c = Changed; if (c != null) c();
+                            }
+                        }), DispatcherPriority.Background);
+                    }) { IsBackground = true };
+                    t.SetApartmentState(ApartmentState.STA);
+                    t.Start();
+                }
+                catch { iconLoading.Remove(id); icons[id] = null; }
+            }
+            return null;
         }
 
         static async Task<R> Within<R>(Task<R> task, int ms)

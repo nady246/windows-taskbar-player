@@ -33,12 +33,13 @@ namespace TaskbarPlayer
         public static string StartupBlocked { get { return P("כבוי בהגדרות Windows. להפעלה: הגדרות > אפליקציות > הפעלה.", "Turned off in Windows. To turn it on: Settings > Apps > Startup."); } }
         public static string HideIdle { get { return P("הסתרה כשלא מתנגן כלום", "Hide when nothing is playing"); } }
         public static string AllMonitors { get { return P("הצגה בכל המסכים", "Show on all monitors"); } }
+        public static string SpinDisc { get { return P("דיסק מסתובב סביב הלוגו", "Spinning disc around the logo"); } }
         public static string OtherLanguage { get { return He ? "English" : "עברית"; } }
         public static string QueueNeeds { get { return P("כדי לראות את התור ולהוסיף שירים שאהבת, צריך לחבר את Spotify פעם אחת.", "Connect Spotify once to see the queue and add Liked Songs."); } }
         public static string Connect { get { return P("חיבור Spotify", "Connect Spotify"); } }
         public static string ReconnectAgain { get { return P("התחברות מחדש", "Reconnect"); } }
         public static string StartOver { get { return P("הגדרה מההתחלה", "Set up from scratch"); } }
-        public static string ApproveAgain { get { return P("צריך לאשר שוב את Spotify. זה קורה פעם בחצי שנה.", "Spotify needs approval again. This happens every 6 months."); } }
+        public static string ApproveAgain { get { return P("Spotify לא מחובר. מתחברים בלחיצה אחת ואישור בדפדפן.", "Spotify isn't connected. One click and an approval in the browser connects it."); } }
         public static string Connecting { get { return P("ממתין לאישור בדפדפן…", "Waiting for your approval in the browser…"); } }
         public static string Cancel { get { return P("ביטול", "Cancel"); } }
         public static string Disconnect { get { return P("ניתוק Spotify", "Disconnect Spotify"); } }

@@ -11,12 +11,14 @@ namespace TaskbarPlayer
         public bool AllMonitors { get; set; }
         public bool Welcomed { get; set; }
         public bool SpotifyLater { get; set; }
+        public bool? SpinDisc { get; set; }            // null follows the animation setting in Windows
         public string Language { get; set; }            // "he", "en", or null to follow Windows
         public string SpotifyClientId { get; set; }
 
+        public static string FolderForTests;
         public static string Folder
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskbarPlayer"); }
+            get { return FolderForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskbarPlayer"); }
         }
         static string FilePath { get { return Path.Combine(Folder, "settings.json"); } }
 
