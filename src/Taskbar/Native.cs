@@ -44,8 +44,10 @@ namespace TaskbarPlayer
         }
 
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool AddClipboardFormatListener(IntPtr h);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool RemoveClipboardFormatListener(IntPtr h);
 
-        public const int GWL_EXSTYLE = -20, WM_WINDOWPOSCHANGING = 0x46;
+        public const int GWL_EXSTYLE = -20, WM_WINDOWPOSCHANGING = 0x46, WM_CLIPBOARDUPDATE = 0x031D;
         public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
         public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_ASYNC = 0x4000, SWP_NOOWNERZORDER = 0x200;
         public static readonly IntPtr TOPMOST = new IntPtr(-1);

@@ -60,6 +60,52 @@ namespace TaskbarPlayer
 
         public void Disconnect() { lock (gate) { tokens = null; store.Clear(); } }
 
+        /// <summary>Finds a 32-hex Client ID either on its own or in a Spotify dashboard address.</summary>
+        public static string ClientIdIn(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string s = text.Trim();
+            if (s.Length == 32 && IsHex(s, 0, 32)) return s;
+            const string marker = "developer.spotify.com/dashboard/";
+            int pos = 0;
+            while ((pos = s.IndexOf(marker, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool head = pos == 0 || s[pos - 1] == '/' || char.IsWhiteSpace(s[pos - 1]);
+                int start = pos + marker.Length, end = start + 32;
+                if (head && end <= s.Length && IsHex(s, start, 32)
+                    && (end == s.Length || !(char.IsLetterOrDigit(s[end]) || s[end] == '-' || s[end] == '_')))
+                    return s.Substring(start, 32);
+                pos += marker.Length;
+            }
+            return null;
+        }
+
+        static bool IsHex(string s, int start, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                char c = s[start + i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Checks whether Spotify recognises this Client ID without signing in.</summary>
+        public async Task<bool> CheckClientAsync(string id, CancellationToken ct)
+        {
+            var form = new Dictionary<string, string> {
+                { "grant_type", "authorization_code" }, { "client_id", id }, { "code", "x" },
+                { "redirect_uri", RedirectUri }, { "code_verifier", new string('a', 64) } };
+            Reply r;
+            try { r = await Send(HttpMethod.Post, TokenUrl, form, null, ct).ConfigureAwait(false); }
+            catch (SpotifyException e) { if (e.Error == SpotifyError.Cancelled) throw; throw new SpotifyException(SpotifyError.Network); }
+            var o = Json(r.Body) as IDictionary<string, object>;
+            string error = Str(o, "error");
+            if (r.Status == 400 && error == "invalid_grant") return true;
+            if (r.Status == 400 && error == "invalid_client") return false;
+            throw new SpotifyException(SpotifyError.Network);
+        }
+
         // ---- sign-in ----
 
         public async Task ConnectAsync(string clientId, Action<string> openBrowser, CancellationToken ct)

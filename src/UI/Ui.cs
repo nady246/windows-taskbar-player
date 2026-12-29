@@ -31,7 +31,7 @@ namespace TaskbarPlayer
             {
                 r["Fg"] = SystemColors.WindowTextBrush; r["Fg2"] = SystemColors.WindowTextBrush; r["Bg"] = SystemColors.WindowBrush;
                 r["Line"] = SystemColors.GrayTextBrush; r["Hover"] = new SolidColorBrush(Color.FromArgb(90, SystemColors.HighlightColor.R, SystemColors.HighlightColor.G, SystemColors.HighlightColor.B));
-                r["Card"] = SystemColors.WindowBrush; return;
+                r["Card"] = SystemColors.WindowBrush; r["PurpleBg"] = SystemColors.WindowBrush; r["PurpleLine"] = SystemColors.HighlightBrush; return;
             }
             bool light = false;
             try { light = Convert.ToInt32(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) ?? 0) != 0; }
@@ -42,6 +42,8 @@ namespace TaskbarPlayer
             r["Card"] = light ? B(255, 251, 251, 251) : B(255, 45, 45, 45);
             r["Line"] = light ? B(255, 205, 205, 205) : B(255, 84, 84, 84);
             r["Hover"] = light ? B(150, 255, 255, 255) : B(24, 255, 255, 255);
+            r["PurpleBg"] = light ? B(255, 237, 230, 252) : B(255, 62, 46, 94);
+            r["PurpleLine"] = light ? B(255, 134, 98, 214) : B(255, 166, 138, 232);
         }
 
         static SolidColorBrush B(byte a, byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromArgb(a, r, g, b)); x.Freeze(); return x; }

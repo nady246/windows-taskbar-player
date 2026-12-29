@@ -20,7 +20,7 @@ namespace TaskbarPlayer
 {
     public sealed class App : Application
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.1.0";
 
         public Settings Settings { get; private set; }
         public MediaService Media { get; private set; }
@@ -30,8 +30,10 @@ namespace TaskbarPlayer
         List<TaskbarState> states = new List<TaskbarState>();
         TaskbarWatcher watcher;
         FlyoutWindow flyout;
+        GuideWindow guide;
         DispatcherTimer spotifyDelay, upkeep;
         string lastKey;
+        bool welcomeStarted;
 
         [STAThread]
         static int Main(string[] args)
@@ -60,7 +62,18 @@ namespace TaskbarPlayer
             Media = new MediaService(Dispatcher); Spotify = new SpotifyService();
             flyout = new FlyoutWindow(this);
             watcher = new TaskbarWatcher();
-            watcher.Changed += delegate(List<TaskbarState> s) { Dispatcher.BeginInvoke(new Action(delegate { states = s; Arrange(); if (byUser && !Settings.Welcomed && states.Count > 0) Welcome(); })); };
+            watcher.Changed += delegate(List<TaskbarState> s)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    states = s; Arrange();
+                    if (byUser && !Settings.Welcomed && !welcomeStarted)
+                    {
+                        TaskbarState p = Primary();
+                        if (p != null) { welcomeStarted = true; var t = WelcomeAsync(p); }
+                    }
+                }));
+            };
             watcher.ForegroundChanged += delegate { flyout.ForegroundMoved(); };
             watcher.EnsureHooks(); watcher.Start();
 
@@ -76,7 +89,21 @@ namespace TaskbarPlayer
             var ignored = Media.StartAsync();
         }
 
-        void Welcome() { Settings.Welcomed = true; Settings.Save(); ShowPanel(); }
+        async System.Threading.Tasks.Task WelcomeAsync(TaskbarState primary)
+        {
+            var s = await AutoStart.GetAsync();
+            if (Settings.Welcomed || guide != null) return;
+            bool ask = s == global::Windows.ApplicationModel.StartupTaskState.Disabled;
+            guide = new GuideWindow(this);
+            guide.Closed += delegate { guide = null; };
+            guide.OpenWelcome(Primary() ?? primary, ask, delegate { Settings.Welcomed = true; Settings.Save(); });
+        }
+
+        TaskbarState Primary()
+        {
+            foreach (TaskbarState s in states) if (s.Primary) return s;
+            return null;
+        }
 
         void OnPreference(object o, UserPreferenceChangedEventArgs e) { Dispatcher.BeginInvoke(new Action(delegate { Ui.ApplyTheme(this); watcher.Refresh(); })); }
         void OnDisplay(object o, EventArgs e) { Dispatcher.BeginInvoke(new Action(delegate { flyout.CloseIt(); watcher.Refresh(); })); }
@@ -125,6 +152,7 @@ namespace TaskbarPlayer
         public void SwitchLanguage()
         {
             Settings.Language = S.He ? "en" : "he"; Settings.Save(); S.Use(Settings.Language);
+            if (guide != null) guide.Close();
             flyout.CloseIt(); flyout.CloseForGood(); flyout = new FlyoutWindow(this);
             foreach (BarWindow b in bars.Values) b.Close();
             bars.Clear(); Arrange(); ShowPanel();
@@ -145,10 +173,39 @@ namespace TaskbarPlayer
             if (Media.Current != null && Media.Current.IsSpotify) { var t = Spotify.RefreshAsync(); }
         }
 
-        /// <summary>First run, or the app was started again while running.</summary>
+        /// <summary>The app was started again while running.</summary>
         void ShowPanel()
         {
-            foreach (TaskbarState s in states) if (s.Primary) { OpenFlyout(s, true); return; }
+            TaskbarState p = Primary();
+            if (p != null) OpenFlyout(p, true);
+        }
+
+        public void OpenQueue(TaskbarState from)
+        {
+            TaskbarState target = from ?? Primary();
+            if (target != null) OpenFlyout(target, false);
+        }
+
+        public void ConnectSpotify(TaskbarState from) { ConnectSpotify(from, false); }
+
+        public void ConnectSpotify(TaskbarState from, bool startOver)
+        {
+            if (guide != null)
+            {
+                if (!guide.IsWelcome)
+                {
+                    if (guide.WindowState == WindowState.Minimized) guide.WindowState = WindowState.Normal;
+                    guide.Activate(); Native.SetForegroundWindow(guide.Handle);
+                    return;
+                }
+                guide.Close();
+            }
+            flyout.CloseIt();
+            TaskbarState target = from ?? Primary();
+            string saved = startOver ? null : SpotifyClient.ClientIdIn(Settings.SpotifyClientId);
+            guide = new GuideWindow(this);
+            guide.Closed += delegate { guide = null; };
+            guide.OpenSpotify(target, saved);
         }
 
         public async void Like(BarWindow from)
@@ -156,7 +213,7 @@ namespace TaskbarPlayer
             if (Media.Current == null || !Media.Current.IsSpotify || Spotify.IsSaved(Media.Current)) return;
             if (!Spotify.IsConnected)
             {
-                if (from != null) OpenFlyout(from.State, true); else flyout.ShowPage(true);
+                ConnectSpotify(from != null ? from.State : (flyout.Anchor ?? Primary()));
                 return;
             }
             await Spotify.LikeAsync(delegate { return Media.Current; });
@@ -165,6 +222,7 @@ namespace TaskbarPlayer
 
         public void Quit()
         {
+            if (guide != null) guide.Close();
             SystemEvents.UserPreferenceChanged -= OnPreference; SystemEvents.DisplaySettingsChanged -= OnDisplay;
             watcher.Dispose(); Shutdown();
         }
@@ -188,6 +246,10 @@ namespace TaskbarPlayer
                 app.flyout.Close();                              // what Alt+F4 does
                 if (new System.Windows.Interop.WindowInteropHelper(app.flyout).Handle == IntPtr.Zero) throw new InvalidOperationException("Alt+F4 destroys the panel");
                 var bar = new BarWindow(app); bar.Update(); bar.Close(); app.flyout.CloseForGood();
+                var guide = new GuideWindow(app);
+                guide.ShowWelcome(true); guide.ShowWelcome(false);
+                foreach (GuidePage p in Enum.GetValues(typeof(GuidePage))) guide.ShowPage(p);
+                guide.Close();
                 var m = global::Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask();
                 if (!m.Wait(10000)) throw new TimeoutException("media");
                 result = "OK " + Version;

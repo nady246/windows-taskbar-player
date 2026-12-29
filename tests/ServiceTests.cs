@@ -84,9 +84,34 @@ namespace TaskbarPlayer.Tests
             foreach (string part in url.Substring(url.IndexOf('?') + 1).Split('&')) { if (part.StartsWith("redirect_uri=")) back = System.Uri.UnescapeDataString(part.Substring(13)); if (part.StartsWith("state=")) state = part.Substring(6); }
             Task.Run(async delegate { using (var h = new HttpClient()) await h.GetStringAsync(back + "?code=x&state=" + state); });
         }
+        static void SettingsDefaults()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string missing = System.IO.Path.Combine(dir, "missing-" + Guid.NewGuid().ToString("N") + ".json");
+            T.Ok(Settings.Load(missing).AllMonitors, "settings: new install defaults AllMonitors to true");
+
+            string existing = System.IO.Path.Combine(dir, "existing-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                System.IO.File.WriteAllText(existing, "{\"Welcomed\":true}");
+                Settings s1 = Settings.Load(existing);
+                T.Ok(!s1.AllMonitors && s1.Welcomed, "settings: existing file without AllMonitors stays false");
+
+                System.IO.File.WriteAllText(existing, "{\"AllMonitors\":false,\"Welcomed\":true}");
+                T.Ok(!Settings.Load(existing).AllMonitors, "settings: existing file with AllMonitors=false stays false");
+
+                System.IO.File.WriteAllText(existing, "{\"AllMonitors\":true}");
+                T.Ok(Settings.Load(existing).AllMonitors, "settings: existing file with AllMonitors=true stays true");
+            }
+            finally { if (System.IO.File.Exists(existing)) System.IO.File.Delete(existing); }
+        }
+
         static async Task Run()
         {
+            SettingsDefaults();
             await Jumps(); await Address();
+            var checkWeb = new Web(); var checkSvc = New(checkWeb, new Store());
+            T.Ok(await checkSvc.CheckClientAsync("0123456789abcdef0123456789abcdef", CancellationToken.None), "service exposes CheckClientAsync");
             var w = new Web(); var s = New(w, new Store()); var one = Song("Intro", "One");
             await s.LikeAsync(delegate { return one; }); T.Ok(w.Added.Count == 1 && w.Added[0] == "spotify:track:1" && s.IsSaved(one), "adds the song on screen");
 

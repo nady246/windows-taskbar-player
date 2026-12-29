@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -16,7 +15,6 @@ namespace TaskbarPlayer
     /// <summary>The panel that opens from the player: controls, queue, recent tracks and settings.</summary>
     public sealed class FlyoutWindow : Window
     {
-        const string RedirectUri = SpotifyClient.RedirectUri;
         const double PanelWidth = 360;
 
         readonly App app;
@@ -30,13 +28,14 @@ namespace TaskbarPlayer
         readonly ScrollViewer scroll, settingsScroll;
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         IntPtr previous; int openedAt;
-        TaskbarState anchor; RectI work; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey; string typedId;
+        TaskbarState anchor; RectI work; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey;
 
         public bool ShowsSettings { get { return settingsScroll.Visibility == Visibility.Visible; } }
+        public TaskbarState Anchor { get { return anchor; } }
 
         public FlyoutWindow(App app)
         {
-            this.app = app; typedId = app.Settings.SpotifyClientId ?? "";
+            this.app = app;
             Title = "TASKBAR PLAYER"; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
             Width = PanelWidth; SizeToContent = SizeToContent.Height; WindowStartupLocation = WindowStartupLocation.Manual; Left = -32000; Top = -32000;
             FlowDirection = S.He ? FlowDirection.RightToLeft : FlowDirection.LeftToRight; UseLayoutRounding = true;
@@ -277,7 +276,8 @@ namespace TaskbarPlayer
         {
             var sp = app.Spotify; NowPlaying n = app.Media.Current;
             bool spotify = n != null && n.IsSpotify;
-            string key = sp.JumpingTo + "|" + sp.Connecting + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            bool hasId = !string.IsNullOrEmpty(app.Settings.SpotifyClientId);
+            string key = sp.JumpingTo + "|" + sp.Connecting + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + hasId + "|" + app.Settings.SpotifyLater + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
             if (sp.Queue != null) foreach (var q in sp.Queue) key += "|" + q.Uri;
             foreach (var h in app.Media.History) key += "|" + h.Title + (h.Art == null);
             if (key == listsKey) return; listsKey = key;
@@ -287,22 +287,38 @@ namespace TaskbarPlayer
             {
                 if (sp.Notice != null) lists.Children.Add(Para(S.Error(sp.Notice)));
                 if (sp.Notice != null && sp.Notice.Error == SpotifyError.NeedsReconnect)
-                    lists.Children.Add(Wide(S.Reconnect, delegate { var t = sp.ConnectAsync(app.Settings.SpotifyClientId); }));
+                    lists.Children.Add(Wide(S.Reconnect, delegate { app.ConnectSpotify(anchor); }));
                 if (sp.Connecting) { lists.Children.Add(Para(S.Connecting)); lists.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); }
                 if (sp.JumpingTo != null) lists.Children.Add(Para(S.Jumping));
-                lists.Children.Add(Heading(S.UpNext));
-                if (!sp.IsConnected)
+                bool hidePrompt = !sp.IsConnected && !hasId && app.Settings.SpotifyLater;
+                if (!hidePrompt)
                 {
-                    lists.Children.Add(Para(S.QueueNeeds));
-                    var b = Wide(S.Connect, delegate { ShowPage(true); }); lists.Children.Add(b);
-                }
-                else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
-                else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));
-                else if (sp.Queue.Count == 0) lists.Children.Add(Para(S.QueueEmpty));
-                else
-                {
-                    for (int i = 0; i < sp.Queue.Count; i++) lists.Children.Add(Link(Row(sp.Queue[i].Title, sp.Queue[i].Artist, Cover(sp.Queue[i].ImageUrl)), sp.Queue[i], i));
-                    lists.Children.Add(Wide(S.OpenSpotify, delegate { App.OpenUrl("spotify:"); }));
+                    lists.Children.Add(Heading(S.UpNext));
+                    if (!sp.IsConnected)
+                    {
+                        if (hasId)
+                        {
+                            lists.Children.Add(Para(S.ApproveAgain));
+                            lists.Children.Add(Wide(S.ReconnectAgain, delegate { app.ConnectSpotify(anchor); }));
+                        }
+                        else
+                        {
+                            lists.Children.Add(Para(S.QueueNeeds));
+                            var row = new WrapPanel();
+                            var b = Wide(S.Connect, delegate { app.ConnectSpotify(anchor); }); b.Margin = new Thickness(0, 0, 8, 0);
+                            var later = Quiet(S.NotNow, delegate { app.Settings.SpotifyLater = true; app.Settings.Save(); Update(); });
+                            row.Children.Add(b); row.Children.Add(later);
+                            lists.Children.Add(row);
+                        }
+                    }
+                    else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
+                    else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));
+                    else if (sp.Queue.Count == 0) lists.Children.Add(Para(S.QueueEmpty));
+                    else
+                    {
+                        for (int i = 0; i < sp.Queue.Count; i++) lists.Children.Add(Link(Row(sp.Queue[i].Title, sp.Queue[i].Artist, Cover(sp.Queue[i].ImageUrl)), sp.Queue[i], i));
+                        lists.Children.Add(Wide(S.OpenSpotify, delegate { App.OpenUrl("spotify:"); }));
+                    }
                 }
             }
             if (app.Media.History.Count > 0)
@@ -341,36 +357,26 @@ namespace TaskbarPlayer
         void FillSpotify()
         {
             var sp = app.Spotify;
-            string key = sp.IsConnected + "|" + sp.Connecting + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            bool hasId = !string.IsNullOrEmpty(app.Settings.SpotifyClientId);
+            string key = sp.IsConnected + "|" + sp.Connecting + "|" + hasId + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
             if (key == spotifyKey) return; spotifyKey = key;
             spotifyBox.Children.Clear();
-            var h = Ui.Text(13, true, false); h.Text = sp.IsConnected ? S.Connected : S.Connect; h.Margin = new Thickness(0, 0, 0, 4); spotifyBox.Children.Add(h);
+            var h = Ui.Text(13, true, false); h.Text = sp.IsConnected ? S.Connected : S.Connect; h.Margin = new Thickness(0, 0, 0, 6); spotifyBox.Children.Add(h);
             if (sp.IsConnected) { if (sp.Error != null) spotifyBox.Children.Add(Para(S.Error(sp.Error))); spotifyBox.Children.Add(Wide(S.Disconnect, delegate { sp.Disconnect(); })); return; }
             if (sp.Connecting) { spotifyBox.Children.Add(Para(S.Connecting)); spotifyBox.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); return; }
 
-            spotifyBox.Children.Add(Para(S.ConnectHow));
-            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            var site = Wide(S.OpenSite, delegate { App.OpenUrl("https://developer.spotify.com/dashboard"); }); site.Margin = new Thickness(0, 0, 6, 0);
-            Button copy = null;
-            copy = Wide(S.Copy, delegate { try { Clipboard.SetText(RedirectUri); copy.Content = S.Copied; } catch (Exception e) { Log.Write("clipboard", e); } });
-            row.Children.Add(site); row.Children.Add(copy); spotifyBox.Children.Add(row);
-            var uri = Ui.Text(12, false, true); uri.Text = RedirectUri; uri.FlowDirection = FlowDirection.LeftToRight; uri.TextAlignment = S.He ? TextAlignment.Right : TextAlignment.Left; uri.Margin = new Thickness(0, 0, 0, 8); spotifyBox.Children.Add(uri);
-
-            var box = new TextBox { Text = typedId, MaxLength = 64, Padding = new Thickness(8, 6, 8, 6), FlowDirection = FlowDirection.LeftToRight, BorderThickness = new Thickness(1) };
-            box.SetResourceReference(Control.BackgroundProperty, "Card"); box.SetResourceReference(Control.ForegroundProperty, "Fg"); box.SetResourceReference(Control.BorderBrushProperty, "Line"); box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
-            System.Windows.Automation.AutomationProperties.SetName(box, "Client ID");
-            box.TextChanged += delegate { typedId = box.Text; };
-            spotifyBox.Children.Add(box);
-            var note = Para(sp.Error == null ? "" : S.Error(sp.Error)); note.Margin = new Thickness(0, 6, 0, 0); note.Visibility = sp.Error == null ? Visibility.Collapsed : Visibility.Visible;
-            var go = new Button { Style = Ui.Style("Main"), Content = S.Connect, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 8, 0, 0) };
-            go.Click += delegate
+            var go = new Button { Style = Ui.Style("Main"), Content = hasId ? S.ReconnectAgain : S.Connect, Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
+            System.Windows.Automation.AutomationProperties.SetName(go, hasId ? S.ReconnectAgain : S.Connect);
+            go.Click += delegate { app.ConnectSpotify(anchor); };
+            spotifyBox.Children.Add(go);
+            if (hasId)
             {
-                string id = typedId.Trim();
-                if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-zA-Z]{32}$")) { note.Text = S.BadClientId; note.Visibility = Visibility.Visible; return; }
-                app.Settings.SpotifyClientId = id; app.Settings.Save();
-                var ignored = sp.ConnectAsync(id);
-            };
-            spotifyBox.Children.Add(go); spotifyBox.Children.Add(note);
+                var t = Ui.Text(12, false, true); t.Text = S.StartOver; t.TextDecorations = TextDecorations.Underline;
+                var reset = new Button { Style = Ui.Style("Btn"), Content = t, Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand };
+                System.Windows.Automation.AutomationProperties.SetName(reset, S.StartOver);
+                reset.Click += delegate { app.ConnectSpotify(anchor, true); };
+                spotifyBox.Children.Add(reset);
+            }
         }
 
         static TextBlock Heading(string text) { var t = Ui.Text(12, true, true); t.Text = text; t.Margin = new Thickness(0, 10, 0, 4); return t; }
@@ -381,6 +387,14 @@ namespace TaskbarPlayer
         {
             var b = new Button { Style = Ui.Style("Btn"), Content = text, Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
             b.SetResourceReference(Control.BackgroundProperty, "Hover"); b.Click += delegate { click(); }; return b;
+        }
+
+        static Button Quiet(string text, Action click)
+        {
+            var b = new Button { Style = Ui.Style("Btn"), Content = text, Padding = new Thickness(10, 7, 10, 7), HorizontalAlignment = HorizontalAlignment.Left };
+            b.SetResourceReference(Control.ForegroundProperty, "Fg2");
+            System.Windows.Automation.AutomationProperties.SetName(b, text);
+            b.Click += delegate { click(); }; return b;
         }
 
         static CheckBox Toggle(string text, bool on, Action<bool> changed)

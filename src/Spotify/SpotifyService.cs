@@ -17,6 +17,7 @@ namespace TaskbarPlayer
         public bool Loading { get; private set; }
         public bool Connecting { get { return connecting != null; } }
         public bool IsConnected { get { return client.IsConnected; } }
+        public string AuthorizeUrl { get; private set; }
 
         readonly SpotifyClient client;
         CancellationTokenSource connecting;
@@ -178,14 +179,16 @@ namespace TaskbarPlayer
             return best;
         }
 
+        public Task<bool> CheckClientAsync(string id, CancellationToken ct) { return client.CheckClientAsync(id, ct); }
+
         public async Task ConnectAsync(string clientId)
         {
             if (Connecting) return;
-            connecting = new CancellationTokenSource(); Error = null; Notice = null; Raise();
-            try { await client.ConnectAsync(clientId, App.OpenUrl, connecting.Token); }
+            connecting = new CancellationTokenSource(); Error = null; Notice = null; AuthorizeUrl = null; Raise();
+            try { await client.ConnectAsync(clientId, delegate(string u) { AuthorizeUrl = u; App.OpenUrl(u); }, connecting.Token); }
             catch (SpotifyException e) { ConnectFailed(e); }
             catch (Exception e) { Log.Write("spotify connect", e); ConnectFailed(new SpotifyException(SpotifyError.Unknown)); }
-            finally { connecting.Dispose(); connecting = null; }
+            finally { AuthorizeUrl = null; connecting.Dispose(); connecting = null; }
             Raise();
             if (IsConnected && Error == null && Notice == null) await RefreshAsync();
         }

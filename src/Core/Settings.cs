@@ -10,6 +10,7 @@ namespace TaskbarPlayer
         public bool HideWhenIdle { get; set; }
         public bool AllMonitors { get; set; }
         public bool Welcomed { get; set; }
+        public bool SpotifyLater { get; set; }
         public string Language { get; set; }            // "he", "en", or null to follow Windows
         public string SpotifyClientId { get; set; }
 
@@ -19,15 +20,16 @@ namespace TaskbarPlayer
         }
         static string FilePath { get { return Path.Combine(Folder, "settings.json"); } }
 
-        public static Settings Load()
+        public static Settings Load() { return Load(FilePath); }
+
+        public static Settings Load(string path)
         {
+            if (!File.Exists(path)) return new Settings { AllMonitors = true };
             try
             {
-                if (File.Exists(FilePath))
-                    return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath, Encoding.UTF8)) ?? new Settings();
+                return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path, Encoding.UTF8)) ?? new Settings();
             }
-            catch (Exception e) { Log.Write("settings load", e); }
-            return new Settings();
+            catch (Exception e) { Log.Write("settings load", e); return new Settings(); }
         }
 
         public void Save()

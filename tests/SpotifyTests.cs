@@ -47,6 +47,8 @@ namespace TaskbarPlayer.Tests
             T.Case("Save uses PUT and escaped uri", TestSaveUsesPutAndEscapedUri);
             T.Case("IsSaved returns true and false with escaped uri", TestIsSavedTrueAndFalse);
             T.Case("Corrupt JSON in store is not connected without crash", TestCorruptJsonInStore);
+            T.Case("ClientIdIn parses valid IDs and dashboard URLs and rejects bad inputs", TestClientIdIn);
+            T.Case("CheckClientAsync handles invalid_grant invalid_client 500 and network failure", TestCheckClientAsync);
         }
 
         private static void TestConnectFullFlow()
@@ -838,6 +840,75 @@ namespace TaskbarPlayer.Tests
                     SpotifyError.NotConnected, "corrupt store[" + i + "] => NotConnected");
                 T.Eq(0, handler.SnapshotRequests().Count, "corrupt store[" + i + "] made no HTTP calls");
             }
+        }
+
+        private static void TestClientIdIn()
+        {
+            const string id = "0123456789abcdef0123456789abcdef";
+            const string upper = "0123456789ABCDEFabcdef0123456789";
+
+            T.Eq(id, SpotifyClient.ClientIdIn(id), "plain 32-hex ID");
+            T.Eq(upper, SpotifyClient.ClientIdIn(upper), "mixed-case 32-hex ID");
+            T.Eq(id, SpotifyClient.ClientIdIn("  \r\n\t " + id + " \n\r "), "spaces and line breaks around ID");
+            T.Eq(id, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id), "dashboard address without tail");
+            T.Eq(id, SpotifyClient.ClientIdIn("developer.spotify.com/dashboard/" + id), "dashboard address without scheme");
+            T.Eq(id, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id + "/settings"), "dashboard address with path tail");
+            T.Eq(id, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id + "/"), "dashboard address with slash tail");
+            T.Eq(id, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id + "?tab=users#top"), "dashboard address with query and fragment tail");
+            T.Eq(id, SpotifyClient.ClientIdIn("  https://developer.spotify.com/dashboard/" + id + "/settings \r\n"), "dashboard address with surrounding whitespace");
+
+            T.Eq((string)null, SpotifyClient.ClientIdIn(id.Substring(0, 31)), "31 characters rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn(id + "a"), "33 characters rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id.Substring(0, 31)), "dashboard 31 chars rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id + "0"), "dashboard 33 chars rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/" + id + "0/settings"), "dashboard 33 chars with tail rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("0123456789abcdef0123456789abcdef01234567"), "40-character hash rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), "non-hex 32 chars rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://example.com/" + id), "other web address rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://example.com/dashboard/" + id), "other host dashboard rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://notdeveloper.spotify.com/dashboard/" + id), "lookalike host rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("https://developer.spotify.com/dashboard/create"), "dashboard create page rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn(SpotifyClient.RedirectUri), "redirect URI rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn(null), "null rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn(""), "empty rejected");
+            T.Eq((string)null, SpotifyClient.ClientIdIn("   \r\n\t  "), "whitespace rejected");
+        }
+
+        private static void TestCheckClientAsync()
+        {
+            const string id = "0123456789abcdef0123456789abcdef";
+            var clock = new FakeClock(BaseUtc);
+
+            var okHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(JsonResponse(HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid authorization code\"}")));
+            var okClient = new SpotifyClient(new MemoryTokenStore(null), okHandler, clock.UtcNow);
+            T.Eq(true, WaitTask(okClient.CheckClientAsync(id, CancellationToken.None), "check invalid_grant"), "invalid_grant => true");
+            var reqs = okHandler.SnapshotRequests();
+            T.Eq(1, reqs.Count, "CheckClientAsync sent 1 request");
+            T.Eq(HttpMethod.Post, reqs[0].Method, "CheckClientAsync uses POST");
+            T.Ok(IsTokenEndpoint(reqs[0].RequestUri), "CheckClientAsync hits token endpoint");
+            var form = ParseFormEncoded(reqs[0].Body);
+            T.Eq("authorization_code", GetOrEmpty(form, "grant_type"), "CheckClientAsync grant_type");
+            T.Eq(id, GetOrEmpty(form, "client_id"), "CheckClientAsync client_id");
+            T.Eq("x", GetOrEmpty(form, "code"), "CheckClientAsync code=x");
+            T.Eq(SpotifyClient.RedirectUri, GetOrEmpty(form, "redirect_uri"), "CheckClientAsync redirect_uri");
+            T.Eq(64, GetOrEmpty(form, "code_verifier").Length, "CheckClientAsync code_verifier is 64 chars");
+
+            var badHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(JsonResponse(HttpStatusCode.BadRequest, "{\"error\":\"invalid_client\",\"error_description\":\"Invalid client\"}")));
+            var badClient = new SpotifyClient(new MemoryTokenStore(null), badHandler, clock.UtcNow);
+            T.Eq(false, WaitTask(badClient.CheckClientAsync(id, CancellationToken.None), "check invalid_client"), "invalid_client => false");
+
+            var errHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+            var errClient = new SpotifyClient(new MemoryTokenStore(null), errHandler, clock.UtcNow);
+            ExpectSpotifyError(() => WaitTask(errClient.CheckClientAsync(id, CancellationToken.None), "check 500"),
+                SpotifyError.Network, "500 => Network");
+
+            var netHandler = new FakeHandler((req, rec, ct) => { throw new HttpRequestException("offline"); });
+            var netClient = new SpotifyClient(new MemoryTokenStore(null), netHandler, clock.UtcNow);
+            ExpectSpotifyError(() => WaitTask(netClient.CheckClientAsync(id, CancellationToken.None), "check offline"),
+                SpotifyError.Network, "no network => Network");
         }
 
         // --- Helpers ---
