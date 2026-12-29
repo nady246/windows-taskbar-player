@@ -105,48 +105,15 @@ namespace TaskbarPlayer
             return new Placement { Mode = mode, OpensUp = opensUp, Rect = new RectI(left, s.Bar.Top, left + width, s.Bar.Bottom) };
         }
 
-        /// <summary>Computes app badge geometry relative to the cover's physical top-left; "right" is always physical right.</summary>
-        public static BadgeLayout Badge(bool taskbar, BarMode mode, double barWidth, double barHeight, double cover, bool spotify)
+        /// <summary>The disc of the playing app: left of the cover, centered on it and never larger than it, the same for every app.
+        /// Spotify asks for a logo of 21+ px with half its height kept clear. Where that doesn't fit there is no disc.</summary>
+        public static BadgeLayout Badge(bool taskbar, BarMode mode, double barWidth, double barHeight, double cover)
         {
-            var none = new BadgeLayout { Cover = cover, TotalWidth = cover, TotalHeight = cover };
-            if (cover <= 0 || (taskbar && mode == BarMode.Hidden)) return none;
-            if (spotify)      // left of the cover, centered on it, never larger than it; Spotify wants 21+ px with half its height kept clear
-            {
-                if (taskbar)
-                {
-                    if (mode != BarMode.Full || barWidth < 260 || barHeight < 44) return none;
-                    const double size = 44.0;
-                    double big = Math.Max(cover, size);                  // the cover grows to the size of the disc
-                    return new BadgeLayout { Show = true, Size = size, Inner = 42.0, Icon = 21.0, Y = (big - size) * 0.5, Cover = big, CoverX = size + 4.0, TotalWidth = size + 4.0 + big, TotalHeight = big };
-                }
-                else
-                {
-                    const double size = 54.0;
-                    if (cover < size) return none;
-                    return new BadgeLayout { Show = true, Size = size, Inner = 44.0, Icon = 22.0, Y = (cover - size) * 0.5, Cover = cover, CoverX = size + 6.0, TotalWidth = size + 6.0 + cover, TotalHeight = cover };
-                }
-            }
-            if (taskbar)
-            {
-                if (barHeight < 18.0) return none;
-                double size = 18.0, icon = 10.0, inner = 11.0, inset = size / 16.0;
-                double x = cover - inset - size * 0.5, y = cover - inset - size * 0.5;
-                double coverTop = (barHeight - cover) * 0.5;
-                if (coverTop + y + size > barHeight)
-                {
-                    double clamped = barHeight - coverTop - size;
-                    x += Math.Min(inset, y - clamped);                   // keep overlap modest if a short bar pushes the badge up
-                    y = clamped;
-                }
-                if (coverTop + y < 0) y = -coverTop;
-                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, Cover = cover, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
-            }
-            else
-            {
-                double size = 34.0, icon = 18.0, inner = 20.0, inset = size / 16.0;
-                double x = cover - inset - size * 0.5, y = cover - inset - size * 0.5;
-                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, Cover = cover, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) };
-            }
+            double size = taskbar ? 44 : 54, inner = taskbar ? 42 : 44, gap = taskbar ? 4 : 6;
+            bool fits = taskbar ? cover > 0 && mode == BarMode.Full && barWidth >= 260 && barHeight >= size : cover >= size;
+            if (!fits) return new BadgeLayout { Cover = cover, TotalWidth = cover, TotalHeight = cover };
+            double big = Math.Max(cover, size);                          // on the taskbar the cover grows to the size of the disc
+            return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = inner / 2, Y = (big - size) / 2, Cover = big, CoverX = size + gap, TotalWidth = size + gap + big, TotalHeight = big };
         }
     }
 }

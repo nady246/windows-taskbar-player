@@ -1156,25 +1156,8 @@ namespace TaskbarPlayer.Tests
             });
         }
 
-        private static double CircleCoverOverlap(double cover, BadgeLayout b)
-        {
-            double r = b.Size * 0.5, cx = b.X + r, cy = b.Y + r;
-            double x0 = Math.Max(0.0, cx - r), x1 = Math.Min(cover, cx + r);
-            if (x1 <= x0 || r <= 0) return 0.0;
-            const int N = 400;
-            double step = (x1 - x0) / N, area = 0.0;
-            for (int i = 0; i < N; i++)
-            {
-                double x = x0 + (i + 0.5) * step, d = x - cx;
-                double dy = Math.Sqrt(Math.Max(0.0, r * r - d * d));
-                double y0 = Math.Max(0.0, cy - dy), y1 = Math.Min(cover, cy + dy);
-                if (y1 > y0) area += (y1 - y0) * step;
-            }
-            return area / (Math.PI * r * r);
-        }
-
         /// <summary>Left of the cover, centered on it, never larger than it, with free space around the logo.</summary>
-        private static void SpotifyBeside(string n, BadgeLayout b)
+        private static void Beside(string n, BadgeLayout b)
         {
             T.Ok(b.X >= 0 && b.X + b.Size < b.CoverX, n + ": left of the cover, not touching");
             T.Ok(Math.Abs((b.Y + b.Size * 0.5) - b.Cover * 0.5) < 1e-6, n + ": centered on the cover");
@@ -1185,77 +1168,39 @@ namespace TaskbarPlayer.Tests
 
         private static void RunBadgeTests()
         {
-            T.Case("Badge_Panel_Other", () =>
+            T.Case("Badge_Panel", () =>
             {
-                BadgeLayout b = Layout.Badge(false, BarMode.Full, 0, 0, 76, false);
-                T.Ok(b.Show, "PanelOther: shown");
-                T.Eq(34.0, b.Size, "PanelOther: size");
-                T.Eq(18.0, b.Icon, "PanelOther: icon");
-                T.Ok(b.Inner >= b.Icon && b.Size > b.Inner, "PanelOther: ring around icon");
-                double cx = b.X + b.Size * 0.5, cy = b.Y + b.Size * 0.5;
-                T.Ok(cx > 38 && cy > 38 && b.X + b.Size > 76 && b.Y + b.Size > 76, "PanelOther: physical bottom-right corner");
-                double overlap = CircleCoverOverlap(76, b);
-                T.Ok(overlap >= 0.20 && overlap <= 0.45, "PanelOther: overlap 20-45% (got " + (overlap * 100).ToString("0.1") + "%)");
-                T.Ok(b.TotalWidth >= b.X + b.Size && b.TotalHeight >= b.Y + b.Size, "PanelOther: not clipped");
+                BadgeLayout b = Layout.Badge(false, BarMode.Full, 0, 0, 76);
+                T.Ok(b.Show, "PanelBadge: shown");
+                T.Eq(22.0, b.Icon, "PanelBadge: icon 22");
+                T.Ok(b.Icon >= 21.0, "PanelBadge: icon >= 21");
+                T.Ok(b.Inner >= 2.0 * b.Icon, "PanelBadge: inner >= 2x icon");
+                T.Ok((b.Inner - b.Icon) * 0.5 >= b.Icon * 0.5 - 1e-6, "PanelBadge: half-height clear space");
+                T.Ok(b.Size > b.Inner, "PanelBadge: ring outside inner");
+                Beside("PanelBadge", b);
+                T.Eq(76.0, b.Cover, "PanelBadge: cover keeps its size");
+                T.Ok(!Layout.Badge(false, BarMode.Full, 0, 0, 53).Show, "PanelBadge: hidden beside a cover smaller than it");
             });
 
-            T.Case("Badge_Panel_Spotify", () =>
-            {
-                BadgeLayout b = Layout.Badge(false, BarMode.Full, 0, 0, 76, true);
-                T.Ok(b.Show, "PanelSpotify: shown");
-                T.Eq(22.0, b.Icon, "PanelSpotify: icon 22");
-                T.Ok(b.Icon >= 21.0, "PanelSpotify: icon >= 21");
-                T.Ok(b.Inner >= 2.0 * b.Icon, "PanelSpotify: inner >= 2x icon");
-                T.Ok((b.Inner - b.Icon) * 0.5 >= b.Icon * 0.5 - 1e-6, "PanelSpotify: half-height clear space");
-                T.Ok(b.Size > b.Inner, "PanelSpotify: ring outside inner");
-                SpotifyBeside("PanelSpotify", b);
-                T.Eq(76.0, b.Cover, "PanelSpotify: cover keeps its size");
-                T.Ok(!Layout.Badge(false, BarMode.Full, 0, 0, 53, true).Show, "PanelSpotify: hidden beside a cover smaller than it");
-            });
-
-            T.Case("Badge_Taskbar_Other", () =>
-            {
-                T.Ok(!Layout.Badge(true, BarMode.Hidden, 280, 48, 32, false).Show, "BarOther: hidden mode");
-                double[] heights = new double[] { 28, 32, 36, 40, 44, 48, 56, 64 };
-                foreach (double h in heights)
-                {
-                    double cover = Math.Max(16, Math.Min(40, h - 16));
-                    foreach (BarMode m in new[] { BarMode.Full, BarMode.Compact, BarMode.Mini })
-                    {
-                        double c = m == BarMode.Mini ? Math.Min(cover, 32) : cover;
-                        BadgeLayout b = Layout.Badge(true, m, m == BarMode.Full ? 280 : (m == BarMode.Compact ? 116 : 40), h, c, false);
-                        T.Ok(b.Show, "BarOther h=" + h + " " + m + ": shown");
-                        T.Eq(18.0, b.Size, "BarOther h=" + h + " " + m + ": size");
-                        T.Eq(10.0, b.Icon, "BarOther h=" + h + " " + m + ": icon");
-                        double coverTop = (h - c) * 0.5;
-                        T.Ok(coverTop + b.Y >= -1e-6 && coverTop + b.Y + b.Size <= h + 1e-6, "BarOther h=" + h + " " + m + ": within bar height");
-                        double overlap = CircleCoverOverlap(c, b);
-                        T.Ok(overlap >= 0.20 && overlap <= 0.45, "BarOther h=" + h + " " + m + ": overlap 20-45% (got " + (overlap * 100).ToString("0.1") + "%)");
-                        T.Ok(b.TotalWidth >= b.X + b.Size, "BarOther h=" + h + " " + m + ": reserves width before title");
-                        if (m == BarMode.Mini) T.Ok(b.TotalWidth <= 40.0 + 1e-6, "BarOther h=" + h + " Mini: fits in 40 DIP");
-                    }
-                }
-            });
-
-            T.Case("Badge_Taskbar_Spotify", () =>
+            T.Case("Badge_Taskbar", () =>
             {
                 // Thresholds: Full mode, width >= 260, height >= 44
-                T.Ok(!Layout.Badge(true, BarMode.Full, 259, 44, 28, true).Show, "BarSpotify: width 259 hidden");
-                T.Ok(!Layout.Badge(true, BarMode.Full, 260, 43, 27, true).Show, "BarSpotify: height 43 hidden");
-                T.Ok(!Layout.Badge(true, BarMode.Compact, 300, 48, 32, true).Show, "BarSpotify: Compact hidden");
-                T.Ok(!Layout.Badge(true, BarMode.Mini, 300, 48, 32, true).Show, "BarSpotify: Mini hidden");
-                T.Ok(!Layout.Badge(true, BarMode.Hidden, 300, 48, 32, true).Show, "BarSpotify: Hidden mode hidden");
+                T.Ok(!Layout.Badge(true, BarMode.Full, 259, 44, 28).Show, "BarBadge: width 259 hidden");
+                T.Ok(!Layout.Badge(true, BarMode.Full, 260, 43, 27).Show, "BarBadge: height 43 hidden");
+                T.Ok(!Layout.Badge(true, BarMode.Compact, 300, 48, 32).Show, "BarBadge: Compact hidden");
+                T.Ok(!Layout.Badge(true, BarMode.Mini, 300, 48, 32).Show, "BarBadge: Mini hidden");
+                T.Ok(!Layout.Badge(true, BarMode.Hidden, 300, 48, 32).Show, "BarBadge: Hidden mode hidden");
 
                 foreach (double h in new double[] { 44, 46, 48, 52, 60 })
                 {
                     double cover = Math.Max(16, Math.Min(40, h - 16));
-                    BadgeLayout b = Layout.Badge(true, BarMode.Full, 260, h, cover, true);
-                    T.Ok(b.Show, "BarSpotify h=" + h + ": shown at 260");
-                    T.Eq(21.0, b.Icon, "BarSpotify h=" + h + ": icon 21");
-                    T.Eq(42.0, b.Inner, "BarSpotify h=" + h + ": inner 42");
-                    T.Ok(b.Inner >= 2.0 * b.Icon && b.Size > b.Inner, "BarSpotify h=" + h + ": free space & ring");
-                    SpotifyBeside("BarSpotify h=" + h, b);
-                    T.Ok(b.Cover >= cover && b.Cover <= h + 1e-6, "BarSpotify h=" + h + ": within bar height");
+                    BadgeLayout b = Layout.Badge(true, BarMode.Full, 260, h, cover);
+                    T.Ok(b.Show, "BarBadge h=" + h + ": shown at 260");
+                    T.Eq(21.0, b.Icon, "BarBadge h=" + h + ": icon 21");
+                    T.Eq(42.0, b.Inner, "BarBadge h=" + h + ": inner 42");
+                    T.Ok(b.Inner >= 2.0 * b.Icon && b.Size > b.Inner, "BarBadge h=" + h + ": free space & ring");
+                    Beside("BarBadge h=" + h, b);
+                    T.Ok(b.Cover >= cover && b.Cover <= h + 1e-6, "BarBadge h=" + h + ": within bar height");
                 }
             });
         }

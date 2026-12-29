@@ -119,7 +119,7 @@ namespace TaskbarPlayer
             double barH = height > 0 ? height : (ActualHeight > 0 ? ActualHeight : Height);
             bool full = mode == BarMode.Full;
             Ui.SetArt(art, n == null ? null : n.Art);
-            BadgeLayout bl = n != null ? Layout.Badge(true, mode, barW, barH, artSize, n.IsSpotify) : new BadgeLayout { Cover = artSize, TotalWidth = artSize, TotalHeight = artSize };
+            BadgeLayout bl = n != null ? Layout.Badge(true, mode, barW, barH, artSize) : new BadgeLayout { Cover = artSize, TotalWidth = artSize, TotalHeight = artSize };
             artHost.Width = bl.TotalWidth; artHost.Height = artSize;
             double up = (artSize - bl.Cover) * 0.5;                  // a bigger cover may stick out of the button; a taller host would be clipped
             art.Width = art.Height = bl.Cover; ((TextBlock)art.Child).FontSize = bl.Cover * 0.45; Canvas.SetLeft(art, bl.CoverX); Canvas.SetTop(art, up);

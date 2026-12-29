@@ -108,6 +108,12 @@ static class BadgeShots
             app.Media.Current.Title += " 4b"; app.Media.Current.Art = null; b.Update(); await Task.Delay(1500); waits = Phase(b) == 0; app.Media.Current.Art = Plain(Colors.DarkOrange); b.Update(); await Task.Delay(1000); c1 = Phase(b); await Task.Delay(1500); Ok(waits && c1 == 0 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DarkOrange), id + ": a slow cover still gives one turn");
             app.Media.Current.Title += " 4c"; app.Media.Current.Art = null; b.Update(); await Task.Delay(3000); Ok(Phase(b) == 0 && Shown(b) == null, id + ": no cover: back to the plain colours");
             app.Media.Current.Art = Plain(Colors.Gold); b.Update(); await Task.Delay(200); b.Hide(); b.Show(); app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(560); c1 = Phase(b); await Task.Delay(500); Ok(c1 > 0.3 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": hidden in the middle of a turn: the next turn is whole");
+            foreach (int skip in new[] { 200, 450 })          // skipped in the middle of a turn, and the next cover is slow
+            {
+                app.Media.Current.Art = Plain(Colors.Crimson); app.Media.Current.Title += " s"; b.Update(); await Task.Delay(skip); app.Media.Current.Art = null; app.Media.Current.Title += " t"; b.Update();
+                await Task.Delay(1400 - skip); Ok(Phase(b) == 0 && Tint.Same(Shown(b), Colors.Crimson), id + ": skipped after " + skip + " ms: keeps the colour until the next cover comes");
+                app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(300); c1 = Phase(b); await Task.Delay(700); Ok(c1 > 0.02 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": and then one turn");
+            }
             app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(200); Ok(Phase(b) == 0, id + ": the same cover again changes nothing");
             app.Media.Current.Art = Plain(Colors.Gold); b.Update(); await Task.Delay(550); app.Media.Current.Art = Plain(Colors.LimeGreen); app.Media.Current.Title += " 5"; b.Update(); await Task.Delay(1800); Ok(Phase(b) == 0 && Tint.Same(Shown(b), Colors.LimeGreen), id + ": skipping fast ends on the last cover");
             spin.SetValue(null, false); app.Media.Current.Art = Plain(Colors.Crimson); b.Update(); Ok(Tint.Same(Shown(b), Colors.Crimson), id + ": turned off in settings, the colour still changes");

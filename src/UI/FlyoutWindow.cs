@@ -222,7 +222,7 @@ namespace TaskbarPlayer
             NowPlaying n = app.Media.Current;
             bool left = !S.He;
             Ui.SetArt(art, n == null ? null : n.Art);
-            BadgeLayout bl = n != null ? Layout.Badge(false, BarMode.Full, 0, 0, 76, n.IsSpotify) : new BadgeLayout { Cover = 76, TotalWidth = 76, TotalHeight = 76 };
+            BadgeLayout bl = n != null ? Layout.Badge(false, BarMode.Full, 0, 0, 76) : new BadgeLayout { Cover = 76, TotalWidth = 76, TotalHeight = 76 };
             artHost.Width = bl.TotalWidth; artHost.Height = bl.TotalHeight; Canvas.SetLeft(art, bl.CoverX);
             texts.Margin = new Thickness(12, 0, 6, Math.Max(0, bl.TotalHeight - 76));
             if (bl.Show)

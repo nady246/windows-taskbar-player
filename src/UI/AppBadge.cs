@@ -85,10 +85,13 @@ namespace TaskbarPlayer
             if (visualChanged) Redraw();
             SyncAnimation();
             if (!changed && !recolor) return;
-            if (flipping) { if (flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
+            if (flipping) { if (tint != null && flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
             else if (recolor && tint != null) StartFlip();
-            else if (changed || !late.IsEnabled) { late.Stop(); late.Interval = TimeSpan.FromMilliseconds(tint == null ? 2000 : 900); late.Start(); }     // the cover often arrives after the name
+            else if (changed || !late.IsEnabled) Wait();
         }
+
+        /// <summary>The cover often arrives after the name.</summary>
+        void Wait() { late.Stop(); late.Interval = TimeSpan.FromMilliseconds(tint == null ? 2000 : 900); late.Start(); }
 
         void OnLate(object sender, EventArgs e)
         {
@@ -134,7 +137,7 @@ namespace TaskbarPlayer
             int no = ++flipNo;                                   // a flip cut short still reports its end, later
             var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             Timeline.SetDesiredFrameRate(anim, 30);
-            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) StartFlip(); } };
+            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) { if (tint == null) Wait(); else StartFlip(); } } };
             flip.BeginAnimation(FlipLayer.PhaseProperty, anim);
         }
 
@@ -172,36 +175,32 @@ namespace TaskbarPlayer
             return b != null ? b.Color : fallback;
         }
 
-        /// <summary>The three colours of a disc.</summary>
-        struct Paint { public Color Ring, Rim, Arc; }
+        /// <summary>The two colours of a disc.</summary>
+        struct Paint { public Color Ring, Arc; }
 
         Paint PaintOf(Color? tint)
         {
             Color bg = ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36)), fg = ColorOf(FgBrushProperty, Colors.White);
-            Color fg2 = ColorOf(Fg2BrushProperty, Color.FromRgb(200, 200, 200)), line = ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84));
-            if (SystemParameters.HighContrast) { Color t = SystemColors.WindowTextColor; return new Paint { Ring = spotify ? t : Band(false, bg, line), Rim = t, Arc = t }; }
+            if (SystemParameters.HighContrast) { Color t = SystemColors.WindowTextColor; return new Paint { Ring = t, Arc = t }; }
             bool light = (bg.R + bg.G + bg.B) > 384;
             if (tint == null)
-                return spotify
-                    ? new Paint { Ring = A(light ? 165 : 145, line), Rim = Colors.Transparent, Arc = light ? A(175, fg) : Color.FromArgb(210, 255, 255, 255) }
-                    : new Paint { Ring = Band(light, bg, line), Rim = light ? A(130, fg2) : A(170, line), Arc = A(light ? 160 : 190, fg) };
+                return new Paint { Ring = A(light ? 165 : 145, ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84))), Arc = light ? A(175, fg) : Color.FromArgb(210, 255, 255, 255) };
             Color c = Tint.Fit(tint.Value, light);
-            return new Paint { Ring = spotify ? A(150, c) : Tint.Mix(bg, c, 0.6), Rim = spotify ? Colors.Transparent : A(220, c), Arc = A(240, Tint.Mix(c, fg, 0.6)) };
+            return new Paint { Ring = A(150, c), Arc = A(240, Tint.Mix(c, fg, 0.6)) };
         }
 
         static Color A(int alpha, Color c) { return Color.FromArgb((byte)alpha, c.R, c.G, c.B); }
 
-        void PaintFlip() { flip.Update(outer, inner, spotify, spotify ? null : BrushOf(ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36))), PaintOf(shown), PaintOf(target)); }
+        void PaintFlip() { flip.Update(outer, inner, PaintOf(shown), PaintOf(target)); }
 
         void Redraw()
         {
             Color bg = ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36));
             Color fg2 = ColorOf(Fg2BrushProperty, Color.FromRgb(200, 200, 200));
-            Color line = ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84));
             bool hc = SystemParameters.HighContrast;
             bool light = !hc && (bg.R + bg.G + bg.B) > 384;
 
-            disc.Drawing = BuildDisc(outer, inner, spotify, hc, light, bg, fg2, line, PaintOf(shown));
+            disc.Drawing = BuildDisc(outer, inner, hc, light, bg, fg2, PaintOf(shown));
             disc.InvalidateVisual();
 
             PaintFlip();
@@ -213,7 +212,7 @@ namespace TaskbarPlayer
             iconLayer.Update(outer, iconSize, spotify, icon, iconBrush);
         }
 
-        static DrawingGroup BuildDisc(double outer, double inner, bool spotify, bool hc, bool light, Color bg, Color fg2, Color line, Paint paint)
+        static DrawingGroup BuildDisc(double outer, double inner, bool hc, bool light, Color bg, Color fg2, Paint paint)
         {
             var dg = new DrawingGroup();
             double c = outer * 0.5, rOut = outer * 0.5, rIn = Math.Max(0, inner * 0.5);
@@ -222,85 +221,47 @@ namespace TaskbarPlayer
 
             using (DrawingContext dc = dg.Open())
             {
-                if (spotify)
+                if (hc)
                 {
-                    if (hc)
+                    Brush wt = SystemColors.WindowTextBrush;
+                    if (ringW >= 2.5)
                     {
-                        Brush wt = SystemColors.WindowTextBrush;
-                        if (ringW >= 2.5)
-                        {
-                            dc.DrawEllipse(null, PenOf(wt, 0.75, false), center, rIn + 0.4, rIn + 0.4);
-                            dc.DrawEllipse(null, PenOf(wt, 0.75, false), center, rOut - 0.4, rOut - 0.4);
-                        }
-                        else
-                        {
-                            dc.DrawEllipse(null, PenOf(wt, 0.65, false), center, rMid, rMid);
-                        }
-                        Pen arcPen = PenOf(wt, Math.Max(1.2, Math.Min(2.4, ringW * 0.7)), true);
-                        dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
-                        dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
+                        dc.DrawEllipse(null, PenOf(wt, 0.75, false), center, rIn + 0.4, rIn + 0.4);
+                        dc.DrawEllipse(null, PenOf(wt, 0.75, false), center, rOut - 0.4, rOut - 0.4);
                     }
                     else
                     {
-                        Brush ringFill = BrushOf(paint.Ring);
-                        dc.DrawEllipse(null, PenOf(ringFill, ringW, false), center, rMid, rMid);
-
-                        Brush grooveBrush = BrushOf(light ? Color.FromArgb(85, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, bg.R, bg.G, bg.B));
-                        if (ringW >= 3.0)
-                        {
-                            Pen gp = PenOf(grooveBrush, 0.6, false);
-                            dc.DrawEllipse(null, gp, center, rIn + ringW * 0.34, rIn + ringW * 0.34);
-                            dc.DrawEllipse(null, gp, center, rIn + ringW * 0.68, rIn + ringW * 0.68);
-                        }
-                        else if (ringW >= 1.8)
-                        {
-                            dc.DrawEllipse(null, PenOf(grooveBrush, 0.5, false), center, rMid, rMid);
-                        }
-
-                        Brush arcBrush = BrushOf(paint.Arc);
-                        Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(2.0, ringW * 0.55)), true);
-                        dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
-                        dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
+                        dc.DrawEllipse(null, PenOf(wt, 0.65, false), center, rMid, rMid);
                     }
+                    Pen arcPen = PenOf(wt, Math.Max(1.2, Math.Min(2.4, ringW * 0.7)), true);
+                    dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
+                    dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
                 }
                 else
                 {
-                    // opaque disc backing keeps the cover underneath from bleeding through
-                    dc.DrawEllipse(BrushOf(bg), null, center, rOut, rOut);
+                    Brush ringFill = BrushOf(paint.Ring);
+                    dc.DrawEllipse(null, PenOf(ringFill, ringW, false), center, rMid, rMid);
 
-                    Color band = paint.Ring;
-                    dc.DrawEllipse(null, PenOf(BrushOf(band), ringW, false), center, rMid, rMid);
-
-                    Brush rim = BrushOf(paint.Rim);
-                    dc.DrawEllipse(null, PenOf(rim, 0.7, false), center, rOut - 0.35, rOut - 0.35);
-
-                    Brush groove = BrushOf(light ? Color.FromArgb(95, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, line.R, line.G, line.B));
-                    if (ringW >= 4.0)
+                    Brush grooveBrush = BrushOf(light ? Color.FromArgb(85, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, bg.R, bg.G, bg.B));
+                    if (ringW >= 3.0)
                     {
-                        Pen gp = PenOf(groove, 0.6, false);
+                        Pen gp = PenOf(grooveBrush, 0.6, false);
                         dc.DrawEllipse(null, gp, center, rIn + ringW * 0.34, rIn + ringW * 0.34);
                         dc.DrawEllipse(null, gp, center, rIn + ringW * 0.68, rIn + ringW * 0.68);
                     }
-                    else
+                    else if (ringW >= 1.8)
                     {
-                        dc.DrawEllipse(null, PenOf(groove, 0.5, false), center, rMid, rMid);
+                        dc.DrawEllipse(null, PenOf(grooveBrush, 0.5, false), center, rMid, rMid);
                     }
 
                     Brush arcBrush = BrushOf(paint.Arc);
-                    Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(1.9, ringW * 0.36)), true);
+                    Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(2.0, ringW * 0.55)), true);
                     dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
                     dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
                 }
             }
             dg.Freeze();
             return dg;
-        }
-
-        static Color Band(bool light, Color bg, Color line)
-        {
-            return light
-                ? Color.FromArgb(255, (byte)((bg.R + line.R) / 2), (byte)((bg.G + line.G) / 2), (byte)((bg.B + line.B) / 2))
-                : Color.FromArgb(255, (byte)(bg.R * 0.72), (byte)(bg.G * 0.72), (byte)(bg.B * 0.72));
         }
 
         static SolidColorBrush BrushOf(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
@@ -350,12 +311,12 @@ namespace TaskbarPlayer
             public static readonly DependencyProperty PhaseProperty = DependencyProperty.Register("Phase", typeof(double), typeof(FlipLayer), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
             public Func<double> Angle;
             double outer, inner;
-            bool thin; Brush back; Paint from, to;
+            Paint from, to;
             public double Phase { get { return (double)GetValue(PhaseProperty); } }
 
-            public void Update(double outer, double inner, bool thin, Brush back, Paint from, Paint to)
+            public void Update(double outer, double inner, Paint from, Paint to)
             {
-                this.outer = outer; this.inner = inner; this.thin = thin; this.back = back; this.from = from; this.to = to;
+                this.outer = outer; this.inner = inner; this.from = from; this.to = to;
                 InvalidateVisual();
             }
 
@@ -390,12 +351,9 @@ namespace TaskbarPlayer
                 double turn = Phase * Math.PI, rOut = outer * 0.5, rIn = inner * 0.5, mid = (rIn + rOut) * 0.5;
                 bool behind = turn > Math.PI / 2;                    // the back carries the marks mirrored, so the disc lands exactly as it rests
                 double spun = Angle != null ? Angle() : 0;
-                var full = new StreamGeometry(); using (var g = full.Open()) Trace(g, rOut, 0, 360, turn, true);
                 var band = new StreamGeometry { FillRule = FillRule.EvenOdd }; using (var g = band.Open()) { Trace(g, rOut, 0, 360, turn, true); Trace(g, rIn, 0, 360, turn, true); }
-                if (back != null) dc.DrawGeometry(back, null, full);
                 dc.DrawGeometry(Melt(from.Ring, to.Ring), null, band);
-                if (!thin) dc.DrawGeometry(null, PenOf(Melt(from.Rim, to.Rim), 0.7, false), full);
-                Pen p = PenOf(Melt(from.Arc, to.Arc), Math.Max(1.0, Math.Min(2.0, (rOut - rIn) * (thin ? 0.55 : 0.36))), true);
+                Pen p = PenOf(Melt(from.Arc, to.Arc), Math.Max(1.0, Math.Min(2.0, (rOut - rIn) * 0.55)), true);
                 foreach (double[] m in new[] { new[] { 20.0, 62.0 }, new[] { 200.0, 56.0 } })
                 {
                     double start = m[0] + spun, sweep = m[1];
