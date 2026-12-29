@@ -99,7 +99,7 @@ namespace TaskbarPlayer
             if (animating) return;
             double from = Norm(spin.Angle);
             var anim = new DoubleAnimation(from, from + 360.0, TimeSpan.FromSeconds(6)) { RepeatBehavior = RepeatBehavior.Forever };
-            Timeline.SetDesiredFrameRate(anim, 15);                         // <= 20 FPS keeps layered-window CPU low
+            Timeline.SetDesiredFrameRate(anim, 10);                         // measured: 10 costs 1-2% of one core for two players, 15 up to 7%
             spin.BeginAnimation(RotateTransform.AngleProperty, anim);
             animating = true;
         }
