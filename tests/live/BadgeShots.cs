@@ -47,6 +47,22 @@ static class BadgeShots
 
     static TaskbarState At(BarMode m, int x, int y, int w, int h) { return new TaskbarState { Primary = true, Scale = 1, Placement = new Placement { Mode = m, Rect = new RectI(x, y, x + w, y + h) } }; }
     static double Angle(BarWindow b) { return ((RotateTransform)Get(Get(b, "badge"), "spin")).Angle; }
+    static DependencyObject Flip(BarWindow b) { return (DependencyObject)Get(Get(b, "badge"), "flip"); }
+    static double Phase(BarWindow b) { var f = Flip(b); return (double)f.GetValue((DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null)); }
+    static async Task Strip(string other)          // the disc turning over, frame by frame
+    {
+        var v = new DrawingVisual(); using (var d = v.RenderOpen())
+        {
+            int row = 0; foreach (string id in new[] { "Spotify.exe", other })
+            {
+                Set(app.Media, "Current", Song(id, false)); var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40, 295, 48), true); await Task.Delay(150);
+                var badge = Get(b, "badge"); ((UIElement)Get(badge, "disc")).Visibility = Visibility.Hidden; var f = (UIElement)Flip(b); f.Visibility = Visibility.Visible; var p = (DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null);
+                for (int i = 0; i <= 8; i++) { f.SetValue(p, i / 8.0); await Task.Delay(60); d.DrawImage(Draw((FrameworkElement)b.Content, 100, 48), new Rect(i % 5 * 310, (row + i / 5) * 154, 300, 144)); }
+                row += 2; b.Close();
+            }
+        }
+        var t = new RenderTargetBitmap(1550, 616, 96, 96, PixelFormats.Pbgra32); t.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(t)); using (var o = File.Create(Path.Combine(dir, "badge-flip.png"))) e.Save(o);
+    }
     static async Task<double> Cpu(int s) { var p = Process.GetCurrentProcess(); p.Refresh(); var c = p.TotalProcessorTime; var w = Stopwatch.StartNew(); await Task.Delay(s * 1000); p.Refresh(); return (p.TotalProcessorTime - c).TotalMilliseconds * 100 / w.ElapsedMilliseconds; }
 
     static async Task Run()
@@ -71,6 +87,7 @@ static class BadgeShots
             var all = new RenderTargetBitmap((int)maxX, (int)y + 640, 96, 96, PixelFormats.Pbgra32); all.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(all)); using (var o = File.Create(Path.Combine(dir, "badge-" + lang + (light ? "-light" : "-dark") + ".png"))) e.Save(o);
         }
 
+        S.Use("en"); Theme(false); await Strip(other);
         var spin = typeof(App).Assembly.GetType("TaskbarPlayer.AppBadge").GetField("Spin");
         spin.SetValue(null, false); Set(app.Media, "Current", Song(other, true)); var still = new BarWindow(app); still.Apply(At(BarMode.Full, 40, 40, 295, 48), true); ((UIElement)still.Content).IsHitTestVisible = false; await Task.Delay(300); double s0 = Angle(still); await Task.Delay(300); Ok(s0 == Angle(still), "turned off in settings: stands still"); still.Close();
         spin.SetValue(null, true);     // whatever Windows says
@@ -80,11 +97,15 @@ static class BadgeShots
             double a0 = Angle(b); await Task.Delay(1000); double a1 = Angle(b), turn = (a1 - a0 + 360) % 360; Ok(turn > 45 && turn < 80, id + ": turns, " + turn.ToString("0") + " degrees in a second");
             app.Media.Current.Playing = false; b.Update(); double p0 = Angle(b); await Task.Delay(500); Ok(p0 == Angle(b) && ((p0 - a1 + 360) % 360) < 15, id + ": stands still when paused, where it was");
             app.Media.Current.Playing = true; b.Update(); double r0 = Angle(b); await Task.Delay(300); double r1 = Angle(b); Ok(((r0 - p0 + 360) % 360) < 5 && ((r1 - r0 + 360) % 360) > 5, id + ": goes on from there");
+            double f0 = Phase(b); Set(app.Media, "Current", Song(id, true)); app.Media.Current.Title += " 2"; b.Update(); await Task.Delay(200); double f1 = Phase(b);
+            Ok(f0 == 0 && f1 > 0.05 && f1 < 0.95, id + ": turns over when the song changes"); await Task.Delay(700); Ok(Phase(b) == 0, id + ": and rests again");
+            b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": the same song does not turn it over"); await Task.Delay(500);
+            spin.SetValue(null, false); app.Media.Current.Title += " 3"; b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": no turning over when turned off in settings"); spin.SetValue(null, true); app.Media.Current.Playing = true; b.Update();
             b.Hide(); double h0 = Angle(b); await Task.Delay(300); Ok(h0 == Angle(b), id + ": stands still while hidden"); b.Close();
         }
         var bars = new List<BarWindow>(); Set(app.Media, "Current", Song("Spotify.exe", true));
         for (int i = 0; i < 2; i++) { var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40 + i * 60, 295, 48), true); ((UIElement)b.Content).IsHitTestVisible = false; bars.Add(b); }
-        await Task.Delay(1500); var runs = new List<double>(); for (int i = 0; i < 5; i++) runs.Add(await Cpu(8)); Console.WriteLine("samples: " + string.Join(", ", runs.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); runs.Sort(); double on = runs[2]; app.Media.Current.Playing = false; foreach (var b in bars) b.Update(); await Task.Delay(800); double off = await Cpu(5);
+        await Task.Delay(1500); var runs = new List<double>(); for (int i = 0; i < 5; i++) runs.Add(await Cpu(8)); Console.WriteLine("samples: " + string.Join(", ", runs.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); runs.Sort(); double on = runs[2]; app.Media.Current.Playing = false; foreach (var b in bars) b.Update(); await Task.Delay(800); var rest = new List<double>(); for (int i = 0; i < 5; i++) rest.Add(await Cpu(4)); Console.WriteLine("paused samples: " + string.Join(", ", rest.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); rest.Sort(); double off = rest[2];
         Console.WriteLine("processor, two players, percent of one core: turning " + on.ToString("0.0") + ", paused " + off.ToString("0.0")); Ok(on < 3 && off < 0.5, "cheap enough"); foreach (var b in bars) b.Close();
     }
 }

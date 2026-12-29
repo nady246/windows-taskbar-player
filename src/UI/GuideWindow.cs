@@ -16,7 +16,7 @@ using System.Windows.Threading;
 
 namespace TaskbarPlayer
 {
-    public enum GuidePage { Welcome, Start, Step1, Step2, Step3, Approve, Fix, Done }
+    public enum GuidePage { Welcome, Renew, Start, Step1, Step2, Step3, Existing, Approve, Fix, Done, Extra }
 
     /// <summary>First-run welcome and step-by-step Spotify setup window. Stays open when focus moves to the browser.</summary>
     public sealed class GuideWindow : Window
@@ -24,6 +24,7 @@ namespace TaskbarPlayer
         const double GuideWidth = 420;
         const string AppNameText = "My taskbar player";
         const string CreateUrl = "https://developer.spotify.com/dashboard/create";
+        const string DashboardListUrl = "https://developer.spotify.com/dashboard";
         const string DashboardUrl = "https://developer.spotify.com/dashboard/";
 
         readonly App app;
@@ -32,6 +33,7 @@ namespace TaskbarPlayer
         readonly ScrollViewer scroll;
         readonly DispatcherTimer pulse;
         readonly Ellipse[] dots = new Ellipse[3];
+        readonly Button langBtn, closeBtn;
 
         TaskbarState anchor;
         RectI work;
@@ -40,9 +42,10 @@ namespace TaskbarPlayer
         bool welcomeAsk, welcomeLive;
         Action onWelcomeDone;
 
-        string activeClientId, failedCopy, statusMsg, retryCheckId, approveError, lastWrongHash, checkingId;
+        string activeClientId, failedCopy, retryCheckId, lastWrongHash, checkingId, previousClientId, replacedClientId;
+        Func<string> statusMsg, approveError;
         int lastWrongAt;
-        bool checking, showPasteBox, approveChecking, retrySavedCheck, startedConnect;
+        bool checking, showPasteBox, approveChecking, retrySavedCheck, startedConnect, appGone;
         TextBox pasteBox;
         CancellationTokenSource checkCts;
         Task lastConnect;
@@ -67,11 +70,21 @@ namespace TaskbarPlayer
             header.SetResourceReference(Panel.BackgroundProperty, "Clear");
             header.ColumnDefinitions.Add(new ColumnDefinition());
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var brand = Ui.Text(12, true, true);
             brand.Text = "TASKBAR PLAYER"; brand.FlowDirection = FlowDirection.LeftToRight;
             brand.HorizontalAlignment = HorizontalAlignment.Left; brand.VerticalAlignment = VerticalAlignment.Center;
-            var closeBtn = Ui.Icon(Ui.Close, S.Close, 34, 34, delegate { Close(); });
-            header.Children.Add(brand); Grid.SetColumn(closeBtn, 1); header.Children.Add(closeBtn);
+            langBtn = new Button
+            {
+                Style = Ui.Style("Btn"), Content = S.OtherLanguage, FontSize = 13,
+                Padding = new Thickness(8, 6, 8, 6), MinHeight = 34, Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand
+            };
+            langBtn.SetResourceReference(Control.ForegroundProperty, "Fg2");
+            AutomationProperties.SetName(langBtn, S.OtherLanguage);
+            langBtn.Click += delegate { app.SwitchGuideLanguage(); };
+            closeBtn = Ui.Icon(Ui.Close, S.Close, 34, 34, delegate { Close(); });
+            header.Children.Add(brand); Grid.SetColumn(langBtn, 1); header.Children.Add(langBtn); Grid.SetColumn(closeBtn, 2); header.Children.Add(closeBtn);
             header.MouseLeftButtonDown += HeaderMouseDown;
 
             body.Margin = new Thickness(20, 4, 20, 20);
@@ -107,16 +120,28 @@ namespace TaskbarPlayer
             if (!after.Same(before)) { userMoved = true; UpdateMaxHeight(Work(handle), DpiScale(handle)); }
         }
 
+        public void LanguageChanged()
+        {
+            FlowDirection = S.He ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            langBtn.Content = S.OtherLanguage;
+            AutomationProperties.SetName(langBtn, S.OtherLanguage);
+            Ui.Name(closeBtn, S.Close);
+            Render();
+        }
+
         public void OpenWelcome(TaskbarState state, bool askStartup, Action onDone)
         {
-            welcomeLive = true; onWelcomeDone = onDone;
+            welcomeLive = true; onWelcomeDone = onDone; appGone = false;
             ShowWelcome(askStartup);
             OpenAt(state);
         }
 
-        public void OpenSpotify(TaskbarState state, string savedId)
+        public void OpenSpotify(TaskbarState state, string savedId) { OpenSpotify(state, savedId, savedId); }
+
+        public void OpenSpotify(TaskbarState state, string savedId, string previousId)
         {
-            welcomeLive = false; onWelcomeDone = null;
+            welcomeLive = false; onWelcomeDone = null; appGone = false;
+            previousClientId = SpotifyClient.ClientIdIn(previousId); replacedClientId = null;
             if (string.IsNullOrEmpty(savedId))
             {
                 ShowPage(GuidePage.Start);
@@ -130,7 +155,25 @@ namespace TaskbarPlayer
             var ignored = CheckSavedAndConnectAsync(savedId);
         }
 
-        public void OpenAt(TaskbarState state)
+        public void OpenRenew(TaskbarState state)
+        {
+            welcomeLive = false; onWelcomeDone = null; appGone = false;
+            previousClientId = SpotifyClient.ClientIdIn(app.Settings.SpotifyClientId); replacedClientId = null;
+            ShowPage(GuidePage.Renew);
+            OpenAt(state, false);
+        }
+
+        public void OpenExtra(TaskbarState state)
+        {
+            welcomeLive = false; onWelcomeDone = null; appGone = false;
+            previousClientId = null; replacedClientId = null;
+            ShowPage(GuidePage.Extra);
+            OpenAt(state);
+        }
+
+        public void OpenAt(TaskbarState state) { OpenAt(state, true); }
+
+        public void OpenAt(TaskbarState state, bool activate)
         {
             anchor = state;
             work = state == null ? new RectI() : Work(state.Taskbar);
@@ -143,11 +186,14 @@ namespace TaskbarPlayer
                 Native.SetWindowPos(handle, Native.TOPMOST, r.Left, r.Top - 10, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
             }
             UpdateLayout();
-            if (!IsVisible) Show();
+            if (!IsVisible) { ShowActivated = activate; Show(); }
             UpdateLayout();
-            Activate();
-            Native.SetForegroundWindow(handle);
-            if (checking || (page == GuidePage.Approve && string.IsNullOrEmpty(approveError))) pulse.Start();
+            if (activate)
+            {
+                Activate();
+                Native.SetForegroundWindow(handle);
+            }
+            if (checking || (page == GuidePage.Approve && approveError == null)) pulse.Start();
         }
 
         public void Reanchor(TaskbarState state)
@@ -319,13 +365,16 @@ namespace TaskbarPlayer
             switch (page)
             {
                 case GuidePage.Welcome: BuildWelcome(); break;
+                case GuidePage.Renew: BuildRenew(); break;
                 case GuidePage.Start: BuildStart(); break;
                 case GuidePage.Step1: BuildStep1(); break;
                 case GuidePage.Step2: BuildStep2(); break;
                 case GuidePage.Step3: focusBox = BuildStep3(); break;
+                case GuidePage.Existing: focusBox = BuildExisting(); break;
                 case GuidePage.Approve: BuildApprove(); break;
                 case GuidePage.Fix: BuildFix(); break;
                 case GuidePage.Done: BuildDone(); break;
+                case GuidePage.Extra: BuildExtra(); break;
             }
             if (focusBox != null && IsVisible) Dispatcher.BeginInvoke(new Action(delegate { focusBox.Focus(); }), DispatcherPriority.Input);
         }
@@ -346,9 +395,18 @@ namespace TaskbarPlayer
             }
         }
 
+        void BuildRenew()
+        {
+            body.Children.Add(TitleText(S.RenewTitle));
+            body.Children.Add(BodyText(S.RenewBody, false));
+            body.Children.Add(PrimaryBtn(S.RenewGo, GoRenew));
+            body.Children.Add(SecondaryBtn(S.NotNow, delegate { Close(); }));
+        }
+
         void BuildStart()
         {
             body.Children.Add(TitleText(S.Connect));
+            if (appGone) body.Children.Add(AlertBox(S.AppGone));
 
             // biggest text on the page
             var noticeText = Ui.Text(24, true, false);
@@ -365,7 +423,9 @@ namespace TaskbarPlayer
 
             body.Children.Add(BodyText(S.StartBody, false));
             body.Children.Add(PrimaryBtn(S.StartGo, GoFromStart));
-            var policy = SmallText(S.PolicyNote); policy.Margin = new Thickness(0, 14, 0, 0);
+            var have = LinkBtn(S.HaveApp, GoExisting); have.Margin = new Thickness(0, 8, 0, 0);
+            body.Children.Add(have);
+            var policy = SmallText(S.PolicyNote); policy.Margin = new Thickness(0, 10, 0, 0);
             body.Children.Add(policy);
         }
 
@@ -408,13 +468,26 @@ namespace TaskbarPlayer
         {
             body.Children.Add(StepHeader(3, S.Step3Title));
             body.Children.Add(BodyText(S.Step3Line1, false));
+            return BuildIdCapture(DashboardUrl, GoStep2);
+        }
+
+        TextBox BuildExisting()
+        {
+            body.Children.Add(TitleText(S.ExistingTitle));
+            body.Children.Add(NumberedLine(1, S.ExistingLine1));
+            body.Children.Add(NumberedLine(2, S.Step3Line1));
+            return BuildIdCapture(DashboardListUrl, GoStart);
+        }
+
+        TextBox BuildIdCapture(string openUrl, Action onBack)
+        {
             body.Children.Add(BodyText(S.Step3Body, true));
             body.Children.Add(DrawingStep3());
 
             if (checking) body.Children.Add(WaitingRow(S.Checking));
-            else if (!string.IsNullOrEmpty(statusMsg))
+            else if (statusMsg != null)
             {
-                body.Children.Add(AlertBox(statusMsg));
+                body.Children.Add(AlertBox(statusMsg()));
                 if (!string.IsNullOrEmpty(retryCheckId))
                 {
                     string id = retryCheckId;
@@ -449,8 +522,8 @@ namespace TaskbarPlayer
             }
 
             var links = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            links.Children.Add(LinkBtn(S.OpenAgain, delegate { App.OpenUrl(DashboardUrl); }));
-            links.Children.Add(LinkBtn(S.Back, GoStep2));
+            links.Children.Add(LinkBtn(S.OpenAgain, delegate { App.OpenUrl(openUrl); }));
+            links.Children.Add(LinkBtn(S.Back, onBack));
             if (!showPasteBox) links.Children.Add(LinkBtn(S.PasteLink, delegate { showPasteBox = true; Render(); }));
             body.Children.Add(links);
             return box;
@@ -464,9 +537,9 @@ namespace TaskbarPlayer
                 body.Children.Add(WaitingRow(S.Checking));
                 return;
             }
-            if (!string.IsNullOrEmpty(approveError))
+            if (approveError != null)
             {
-                body.Children.Add(AlertBox(approveError));
+                body.Children.Add(AlertBox(approveError()));
                 body.Children.Add(PrimaryBtn(S.TryAgain, delegate
                 {
                     if (retrySavedCheck) { var t = CheckSavedAndConnectAsync(activeClientId); }
@@ -516,7 +589,47 @@ namespace TaskbarPlayer
             body.Children.Add(PrimaryBtn(S.Finish, delegate { Close(); }));
         }
 
+        void BuildExtra()
+        {
+            body.Children.Add(TitleText(S.ExtraTitle));
+            string cur = (app.Settings.SpotifyClientId ?? "").Trim();
+            if (cur.Length >= 4) body.Children.Add(AlertBox(S.ExtraKeep(cur.Substring(cur.Length - 4))));
+            body.Children.Add(NumberedLine(1, S.ExtraLine1));
+            body.Children.Add(NumberedLine(2, S.ExtraLine2));
+            body.Children.Add(NumberedLine(3, S.ExtraLine3));
+            body.Children.Add(SmallText(S.ExtraOther));
+            string url = string.IsNullOrEmpty(replacedClientId) ? DashboardListUrl : DashboardUrl + replacedClientId;
+            body.Children.Add(PrimaryBtn(S.ExtraOpen, delegate { App.OpenUrl(url); }));
+            body.Children.Add(SecondaryBtn(S.Finish, delegate { Close(); }));
+        }
+
         // ---- flow transitions ----
+
+        void GoRenew()
+        {
+            string saved = SpotifyClient.ClientIdIn(app.Settings.SpotifyClientId);
+            if (string.IsNullOrEmpty(saved)) { ShowPage(GuidePage.Start); return; }
+            activeClientId = saved;
+            var ignored = CheckSavedAndConnectAsync(saved);
+        }
+
+        void GoStart()
+        {
+            CancelCheck();
+            SetListening(false);
+            statusMsg = null; retryCheckId = null;
+            ShowPage(GuidePage.Start);
+        }
+
+        void GoExisting()
+        {
+            CancelCheck();
+            failedCopy = null; statusMsg = null; retryCheckId = null; lastWrongHash = null; showPasteBox = false;
+            if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
+            App.OpenUrl(DashboardListUrl);
+            ShowPage(GuidePage.Existing);
+            SetListening(true);
+        }
 
         void GoFromStart()
         {
@@ -562,11 +675,13 @@ namespace TaskbarPlayer
             ShowPage(GuidePage.Fix);
         }
 
+        bool ListensForId() { return page == GuidePage.Step2 || page == GuidePage.Step3 || page == GuidePage.Existing; }
+
         async void OnClipboardUpdate()
         {
-            if (closed || (page != GuidePage.Step2 && page != GuidePage.Step3)) return;
+            if (closed || !ListensForId()) return;
             string text = await ReadClipboardAsync();
-            if (closed || (page != GuidePage.Step2 && page != GuidePage.Step3)) return;
+            if (closed || !ListensForId()) return;
             string id = SpotifyClient.ClientIdIn(text);
             if (id == null) return;
             await VerifyCandidateAsync(id, true);
@@ -596,23 +711,24 @@ namespace TaskbarPlayer
 
             if (closed || cancelled || checkCts != cts) return;
             checking = false; checkingId = null;
-            if (page != GuidePage.Step2 && page != GuidePage.Step3) return;
+            if (!ListensForId()) return;
 
             if (err != null)
             {
                 if (page == GuidePage.Step2) { Render(); return; }
                 retryCheckId = id;
-                statusMsg = S.Error(err);
-                ShowPage(GuidePage.Step3);
+                SpotifyException captured = err;
+                statusMsg = delegate { return S.Error(captured); };
+                ShowPage(page);
                 return;
             }
             if (!valid)
             {
                 lastWrongHash = hash; lastWrongAt = Environment.TickCount;
                 if (page == GuidePage.Step2) { Render(); return; }
-                statusMsg = S.WrongId;
+                statusMsg = delegate { return S.WrongId; };
                 retryCheckId = null;
-                ShowPage(GuidePage.Step3);
+                ShowPage(page);
                 return;
             }
 
@@ -645,14 +761,15 @@ namespace TaskbarPlayer
             if (networkError)
             {
                 retrySavedCheck = true;
-                approveError = S.Error(new SpotifyException(SpotifyError.Network));
+                approveError = delegate { return S.Error(new SpotifyException(SpotifyError.Network)); };
                 ShowPage(GuidePage.Approve);
                 return;
             }
             if (!valid)
             {
-                activeClientId = null;
+                activeClientId = null; previousClientId = null;
                 app.Settings.SpotifyClientId = null; app.Settings.Save();
+                appGone = true;
                 ShowPage(GuidePage.Start);
                 return;
             }
@@ -688,6 +805,23 @@ namespace TaskbarPlayer
                 SetListening(false);
                 if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
                 if (app.Settings.SpotifyLater) { app.Settings.SpotifyLater = false; app.Settings.Save(); }
+                string oldId = previousClientId;
+                bool extra = false;
+                if (!string.IsNullOrEmpty(oldId) && !string.Equals(oldId, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    CancelCheck();
+                    var cts = checkCts = new CancellationTokenSource();
+                    try { extra = await app.Spotify.CheckClientAsync(oldId, cts.Token); }
+                    catch (Exception) { extra = false; }
+                    if (closed || gen != connectGen) return;
+                }
+                if (extra)
+                {
+                    replacedClientId = oldId;
+                    var ignoredExtra = app.Spotify.RefreshAsync();
+                    ShowPage(GuidePage.Extra);
+                    return;
+                }
                 if (app.Media.Current != null && app.Media.Current.IsSpotify)
                 {
                     TaskbarState target = anchor;
@@ -700,7 +834,7 @@ namespace TaskbarPlayer
                 return;
             }
 
-            approveError = S.ApproveFailed;
+            approveError = delegate { return S.ApproveFailed; };
             ShowPage(GuidePage.Approve);
         }
 

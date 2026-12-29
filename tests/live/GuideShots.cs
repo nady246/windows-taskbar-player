@@ -9,7 +9,7 @@ static class GuideShots
     {
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; int bad = 0;
         typeof(App).Assembly.GetType("TaskbarPlayer.Ui").GetMethod("LoadStyles").Invoke(null, new object[] { app });
-        Set(app, "Settings", new Settings()); Set(app, "Media", new MediaService(app.Dispatcher)); Set(app, "Spotify", new SpotifyService());
+        Set(app, "Settings", new Settings { SpotifyClientId = "0123456789abcdef0123456789abcdef" }); Set(app, "Media", new MediaService(app.Dispatcher)); Set(app, "Spotify", new SpotifyService());
         foreach (string lang in new[] { "he", "en" }) foreach (bool light in new[] { false, true })
         {
             S.Use(lang); var r = app.Resources;
@@ -26,10 +26,12 @@ static class GuideShots
                 var t = new RenderTargetBitmap((int)(420 * 1.5), (int)(box.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32); t.Render(box); sheet.Add(t); h = Math.Max(h, t.PixelHeight);
                 Console.WriteLine(lang + (light ? " light " : " dark ") + p + " height " + (int)box.ActualHeight); if (box.ActualHeight > 680) bad++; g.Close();
             }
-            for (int part = 0; part < 2; part++)
+            int parts = (sheet.Count + 3) / 4;
+            for (int part = 0; part < parts; part++)
             {
-                var v = new DrawingVisual(); using (var d = v.RenderOpen()) { d.DrawRectangle(Brushes.Gray, null, new Rect(0, 0, 4 * 650, h)); for (int i = 0; i < 4; i++) { var b = sheet[part * 4 + i]; d.DrawImage(b, new Rect(i * 650, 0, b.PixelWidth, b.PixelHeight)); } }
-                var all = new RenderTargetBitmap(4 * 650, h, 96, 96, PixelFormats.Pbgra32); all.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(all));
+                int count = Math.Min(4, sheet.Count - part * 4);
+                var v = new DrawingVisual(); using (var d = v.RenderOpen()) { d.DrawRectangle(Brushes.Gray, null, new Rect(0, 0, count * 650, h)); for (int i = 0; i < count; i++) { var b = sheet[part * 4 + i]; d.DrawImage(b, new Rect(i * 650, 0, b.PixelWidth, b.PixelHeight)); } }
+                var all = new RenderTargetBitmap(count * 650, h, 96, 96, PixelFormats.Pbgra32); all.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(all));
                 using (var f = File.Create(Path.Combine(a[0], "guide-" + lang + (light ? "-light" : "-dark") + part + ".png"))) e.Save(f);
             }
         }

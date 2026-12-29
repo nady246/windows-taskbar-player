@@ -1173,6 +1173,16 @@ namespace TaskbarPlayer.Tests
             return area / (Math.PI * r * r);
         }
 
+        /// <summary>Left of the cover, centered on it, never larger than it, with free space around the logo.</summary>
+        private static void SpotifyBeside(string n, BadgeLayout b)
+        {
+            T.Ok(b.X >= 0 && b.X + b.Size < b.CoverX, n + ": left of the cover, not touching");
+            T.Ok(Math.Abs((b.Y + b.Size * 0.5) - b.Cover * 0.5) < 1e-6, n + ": centered on the cover");
+            T.Ok(b.Size <= b.Cover, n + ": never larger than the cover");
+            T.Ok(b.CoverX - (b.X + (b.Size + b.Icon) * 0.5) >= b.Icon * 0.5 && b.X + (b.Size - b.Icon) * 0.5 >= b.Icon * 0.5, n + ": free space on both sides");
+            T.Ok(b.TotalWidth >= b.CoverX + b.Cover && b.TotalHeight >= b.Cover, n + ": fits bounds");
+        }
+
         private static void RunBadgeTests()
         {
             T.Case("Badge_Panel_Other", () =>
@@ -1198,10 +1208,9 @@ namespace TaskbarPlayer.Tests
                 T.Ok(b.Inner >= 2.0 * b.Icon, "PanelSpotify: inner >= 2x icon");
                 T.Ok((b.Inner - b.Icon) * 0.5 >= b.Icon * 0.5 - 1e-6, "PanelSpotify: half-height clear space");
                 T.Ok(b.Size > b.Inner, "PanelSpotify: ring outside inner");
-                T.Ok(b.X > 76.0, "PanelSpotify: never intersects cover (physical right)");
-                T.Ok(Math.Abs((b.Y + b.Size) - 76.0) < 1e-6 && b.Y >= 0, "PanelSpotify: bottom at cover bottom");
-                T.Ok(CircleCoverOverlap(76, b) == 0.0, "PanelSpotify: zero overlap with cover");
-                T.Ok(b.TotalWidth >= b.X + b.Size && b.TotalHeight >= 76.0, "PanelSpotify: fits bounds");
+                SpotifyBeside("PanelSpotify", b);
+                T.Eq(76.0, b.Cover, "PanelSpotify: cover keeps its size");
+                T.Ok(!Layout.Badge(false, BarMode.Full, 0, 0, 53, true).Show, "PanelSpotify: hidden beside a cover smaller than it");
             });
 
             T.Case("Badge_Taskbar_Other", () =>
@@ -1245,10 +1254,8 @@ namespace TaskbarPlayer.Tests
                     T.Eq(21.0, b.Icon, "BarSpotify h=" + h + ": icon 21");
                     T.Eq(42.0, b.Inner, "BarSpotify h=" + h + ": inner 42");
                     T.Ok(b.Inner >= 2.0 * b.Icon && b.Size > b.Inner, "BarSpotify h=" + h + ": free space & ring");
-                    T.Ok(b.X > cover && CircleCoverOverlap(cover, b) == 0.0, "BarSpotify h=" + h + ": never intersects cover");
-                    double coverTop = (h - cover) * 0.5;
-                    T.Ok(coverTop + b.Y >= -1e-6 && coverTop + b.Y + b.Size <= h + 1e-6, "BarSpotify h=" + h + ": within bar height");
-                    T.Ok(b.TotalWidth >= b.X + b.Size, "BarSpotify h=" + h + ": reserves width before title");
+                    SpotifyBeside("BarSpotify h=" + h, b);
+                    T.Ok(b.Cover >= cover && b.Cover <= h + 1e-6, "BarSpotify h=" + h + ": within bar height");
                 }
             });
         }

@@ -222,20 +222,20 @@ namespace TaskbarPlayer
             NowPlaying n = app.Media.Current;
             bool left = !S.He;
             Ui.SetArt(art, n == null ? null : n.Art);
-            BadgeLayout bl = n != null ? Layout.Badge(false, BarMode.Full, 0, 0, 76, n.IsSpotify) : new BadgeLayout { TotalWidth = 76, TotalHeight = 76 };
-            artHost.Width = bl.TotalWidth; artHost.Height = bl.TotalHeight;
+            BadgeLayout bl = n != null ? Layout.Badge(false, BarMode.Full, 0, 0, 76, n.IsSpotify) : new BadgeLayout { Cover = 76, TotalWidth = 76, TotalHeight = 76 };
+            artHost.Width = bl.TotalWidth; artHost.Height = bl.TotalHeight; Canvas.SetLeft(art, bl.CoverX);
             texts.Margin = new Thickness(12, 0, 6, Math.Max(0, bl.TotalHeight - 76));
             if (bl.Show)
             {
                 badge.Configure(bl.Size, bl.Inner, bl.Icon);
                 Canvas.SetLeft(badge, bl.X); Canvas.SetTop(badge, bl.Y);
                 badge.Visibility = Visibility.Visible;
-                badge.Set(n.Icon, n.IsSpotify, n.Playing);
+                badge.Set(n.Icon, n.IsSpotify, n.Playing, n.Key);
             }
             else
             {
                 badge.Visibility = Visibility.Collapsed;
-                badge.Set(null, false, false);
+                badge.Set(null, false, false, null);
             }
             Ui.SetText(title, n == null ? S.Nothing : n.Title, left);
             Ui.SetText(artist, n == null ? "" : n.Artist, left);
@@ -297,7 +297,7 @@ namespace TaskbarPlayer
             var sp = app.Spotify; NowPlaying n = app.Media.Current;
             bool spotify = n != null && n.IsSpotify;
             bool hasId = !string.IsNullOrEmpty(app.Settings.SpotifyClientId);
-            string key = sp.JumpingTo + "|" + sp.Connecting + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + hasId + "|" + app.Settings.SpotifyLater + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            string key = sp.JumpingTo + "|" + sp.Connecting + "|" + sp.NeedsRepair + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString()) + "|" + spotify + "|" + sp.IsConnected + "|" + hasId + "|" + app.Settings.SpotifyLater + "|" + (sp.Queue == null && sp.Loading) + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
             if (sp.Queue != null) foreach (var q in sp.Queue) key += "|" + q.Uri;
             foreach (var h in app.Media.History) key += "|" + h.Title + (h.Art == null);
             if (key == listsKey) return; listsKey = key;
@@ -310,7 +310,7 @@ namespace TaskbarPlayer
                     lists.Children.Add(Wide(S.Reconnect, delegate { app.ConnectSpotify(anchor); }));
                 if (sp.Connecting) { lists.Children.Add(Para(S.Connecting)); lists.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); }
                 if (sp.JumpingTo != null) lists.Children.Add(Para(S.Jumping));
-                bool hidePrompt = !sp.IsConnected && app.Settings.SpotifyLater;
+                bool hidePrompt = !sp.IsConnected && !sp.NeedsRepair && app.Settings.SpotifyLater;
                 if (!hidePrompt)
                 {
                     lists.Children.Add(Heading(S.UpNext));
@@ -322,6 +322,12 @@ namespace TaskbarPlayer
                         var later = Quiet(S.NotNow, delegate { app.Settings.SpotifyLater = true; app.Settings.Save(); Update(); });
                         row.Children.Add(b); row.Children.Add(later);
                         lists.Children.Add(row);
+                    }
+                    else if (sp.NeedsRepair)
+                    {
+                        var err = sp.Error ?? sp.Notice;
+                        lists.Children.Add(Para(err != null ? S.Error(err) : S.ApproveAgain));
+                        lists.Children.Add(Wide(S.ReconnectAgain, delegate { app.ConnectSpotify(anchor); }));
                     }
                     else if (sp.Error != null) lists.Children.Add(Para(S.Error(sp.Error)));
                     else if (sp.Queue == null) lists.Children.Add(Para(S.Loading));
@@ -370,25 +376,42 @@ namespace TaskbarPlayer
         {
             var sp = app.Spotify;
             bool hasId = !string.IsNullOrEmpty(app.Settings.SpotifyClientId);
-            string key = sp.IsConnected + "|" + sp.Connecting + "|" + hasId + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString());
+            string key = sp.IsConnected + "|" + sp.Connecting + "|" + sp.NeedsRepair + "|" + hasId + "|" + (sp.Error == null ? "" : sp.Error.Error.ToString()) + "|" + (sp.Notice == null ? "" : sp.Notice.Error.ToString());
             if (key == spotifyKey) return; spotifyKey = key;
             spotifyBox.Children.Clear();
             var h = Ui.Text(13, true, false); h.Text = sp.IsConnected ? S.Connected : S.Connect; h.Margin = new Thickness(0, 0, 0, 6); spotifyBox.Children.Add(h);
-            if (sp.IsConnected) { if (sp.Error != null) spotifyBox.Children.Add(Para(S.Error(sp.Error))); spotifyBox.Children.Add(Wide(S.Disconnect, delegate { sp.Disconnect(); })); return; }
+            if (sp.IsConnected)
+            {
+                if (sp.NeedsRepair)
+                {
+                    var err = sp.Error ?? sp.Notice;
+                    spotifyBox.Children.Add(Para(err != null ? S.Error(err) : S.ApproveAgain));
+                    var re = new Button { Style = Ui.Style("Main"), Content = S.ReconnectAgain, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 0, 8), HorizontalAlignment = HorizontalAlignment.Left };
+                    System.Windows.Automation.AutomationProperties.SetName(re, S.ReconnectAgain);
+                    re.Click += delegate { app.ConnectSpotify(anchor); };
+                    spotifyBox.Children.Add(re);
+                }
+                else if (sp.Error != null) spotifyBox.Children.Add(Para(S.Error(sp.Error)));
+                spotifyBox.Children.Add(Wide(S.Disconnect, delegate { sp.Disconnect(); }));
+                spotifyBox.Children.Add(SmallLink(S.ExtraLink, delegate { app.OpenExtra(anchor); }));
+                return;
+            }
             if (sp.Connecting) { spotifyBox.Children.Add(Para(S.Connecting)); spotifyBox.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); return; }
 
             var go = new Button { Style = Ui.Style("Main"), Content = hasId ? S.ReconnectAgain : S.Connect, Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = HorizontalAlignment.Left };
             System.Windows.Automation.AutomationProperties.SetName(go, hasId ? S.ReconnectAgain : S.Connect);
             go.Click += delegate { app.ConnectSpotify(anchor); };
             spotifyBox.Children.Add(go);
-            if (hasId)
-            {
-                var t = Ui.Text(12, false, true); t.Text = S.StartOver; t.TextDecorations = TextDecorations.Underline;
-                var reset = new Button { Style = Ui.Style("Btn"), Content = t, Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand };
-                System.Windows.Automation.AutomationProperties.SetName(reset, S.StartOver);
-                reset.Click += delegate { app.ConnectSpotify(anchor, true); };
-                spotifyBox.Children.Add(reset);
-            }
+            if (hasId) spotifyBox.Children.Add(SmallLink(S.StartOver, delegate { app.ConnectSpotify(anchor, true); }));
+        }
+
+        static Button SmallLink(string text, Action click)
+        {
+            var t = Ui.Text(12, false, true); t.Text = text; t.TextDecorations = TextDecorations.Underline;
+            var b = new Button { Style = Ui.Style("Btn"), Content = t, Padding = new Thickness(4, 4, 4, 4), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand };
+            System.Windows.Automation.AutomationProperties.SetName(b, text);
+            b.Click += delegate { click(); };
+            return b;
         }
 
         static TextBlock Heading(string text) { var t = Ui.Text(12, true, true); t.Text = text; t.Margin = new Thickness(0, 10, 0, 4); return t; }

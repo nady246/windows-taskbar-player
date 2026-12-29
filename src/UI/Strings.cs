@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace TaskbarPlayer
 {
-    /// <summary>Hebrew on a Hebrew Windows, English everywhere else, unless chosen in the settings.</summary>
+    /// <summary>English on a new install, or Hebrew when chosen; null follows Windows (Hebrew on a Hebrew Windows, English everywhere else).</summary>
     public static class S
     {
         public static bool He { get; private set; }
@@ -92,6 +92,21 @@ namespace TaskbarPlayer
         public static string DoneTitle { get { return P("זהו, מחובר!", "All set, connected!"); } }
         public static string DoneBody { get { return P("מפעילים שיר ב-Spotify ולוחצים על הנגן כדי לראות את התור.", "Play a song in Spotify and click the player to see the queue."); } }
         public static string Finish { get { return P("סיום", "Done"); } }
+        public static string RenewTitle { get { return P("צריך לאשר שוב את Spotify", "Spotify needs your OK again"); } }
+        public static string RenewBody { get { return P("Spotify מבקש אישור מחדש בערך פעם בחצי שנה. זה לוקח לחיצה אחת.", "Spotify asks for a new OK about every 6 months. It takes one click."); } }
+        public static string RenewGo { get { return P("לאשר עכשיו", "Approve now"); } }
+        public static string AppGone { get { return P("האפליקציה שיצרתם ב-Spotify כבר לא קיימת. יוצרים חדשה, 3 צעדים קצרים.", "The app you made at Spotify is gone. Make a new one in 3 short steps."); } }
+        public static string HaveApp { get { return P("כבר יצרתם שם אפליקציה? להשתמש בה", "Already made an app there? Use it"); } }
+        public static string ExistingTitle { get { return P("משתמשים באפליקציה שכבר יש", "Use the app you already have"); } }
+        public static string ExistingLine1 { get { return P("לוחצים על האפליקציה ברשימה", "Click your app in the list"); } }
+        public static string ExtraTitle { get { return P("נשארה אפליקציה מיותרת ב-Spotify", "There's an extra app at Spotify"); } }
+        public static string ExtraLine1 { get { return P("פותחים את האפליקציה המיותרת", "Open the extra app"); } }
+        public static string ExtraLine2 { get { return FixLine1; } }
+        public static string ExtraLine3 { get { return P("בתחתית הדף לוחצים Delete app, ומאשרים בחלון שנפתח", "At the bottom, click Delete app, then confirm in the window that opens"); } }
+        public static string ExtraKeep(string last4) { return P("לא למחוק את זו שה-Client ID שלה נגמר ב-\u200E" + last4 + "\u200E. הנגן משתמש בה.", "Don't delete the one whose Client ID ends in " + last4 + ". The player uses it."); }
+        public static string ExtraOther { get { return P("משתמשים בנגן גם במחשב אחר? כדאי לבדוק קודם באיזו אפליקציה הוא משתמש.", "Use the player on another computer too? First check which app it uses."); } }
+        public static string ExtraOpen { get { return P("לפתוח את Spotify", "Open Spotify"); } }
+        public static string ExtraLink { get { return P("יש שתי אפליקציות ב-Spotify?", "Two apps at Spotify?"); } }
 
         public static string Error(SpotifyException e)
         {

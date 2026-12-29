@@ -38,7 +38,7 @@ namespace TaskbarPlayer
     public struct BadgeLayout
     {
         public bool Show;
-        public double Size, Inner, Icon, X, Y, TotalWidth, TotalHeight;
+        public double Size, Inner, Icon, X, Y, Cover, CoverX, TotalWidth, TotalHeight;
     }
 
     /// <summary>Decides where the player goes. Pure arithmetic, see docs/SPEC.md for the rules.</summary>
@@ -108,21 +108,22 @@ namespace TaskbarPlayer
         /// <summary>Computes app badge geometry relative to the cover's physical top-left; "right" is always physical right.</summary>
         public static BadgeLayout Badge(bool taskbar, BarMode mode, double barWidth, double barHeight, double cover, bool spotify)
         {
-            var none = new BadgeLayout { TotalWidth = cover, TotalHeight = cover };
+            var none = new BadgeLayout { Cover = cover, TotalWidth = cover, TotalHeight = cover };
             if (cover <= 0 || (taskbar && mode == BarMode.Hidden)) return none;
-            if (spotify)
+            if (spotify)      // left of the cover, centered on it, never larger than it; Spotify wants 21+ px with half its height kept clear
             {
                 if (taskbar)
                 {
                     if (mode != BarMode.Full || barWidth < 260 || barHeight < 44) return none;
-                    double size = Math.Min(48.0, Math.Max(44.0, barHeight - 2.0));
-                    double x = cover + 4.0, y = (cover - size) * 0.5;   // cover is centered in barHeight, so this centers the ring in barHeight
-                    return new BadgeLayout { Show = true, Size = size, Inner = 42.0, Icon = 21.0, X = x, Y = y, TotalWidth = x + size, TotalHeight = Math.Max(cover, size) };
+                    const double size = 44.0;
+                    double big = Math.Max(cover, size);                  // the cover grows to the size of the disc
+                    return new BadgeLayout { Show = true, Size = size, Inner = 42.0, Icon = 21.0, Y = (big - size) * 0.5, Cover = big, CoverX = size + 4.0, TotalWidth = size + 4.0 + big, TotalHeight = big };
                 }
                 else
                 {
-                    double size = 54.0, x = cover + 6.0, y = cover - size;  // bottom aligned with cover; inner 44 keeps half-height (11) clear around 22 icon
-                    return new BadgeLayout { Show = true, Size = size, Inner = 44.0, Icon = 22.0, X = x, Y = y, TotalWidth = x + size, TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
+                    const double size = 54.0;
+                    if (cover < size) return none;
+                    return new BadgeLayout { Show = true, Size = size, Inner = 44.0, Icon = 22.0, Y = (cover - size) * 0.5, Cover = cover, CoverX = size + 6.0, TotalWidth = size + 6.0 + cover, TotalHeight = cover };
                 }
             }
             if (taskbar)
@@ -138,13 +139,13 @@ namespace TaskbarPlayer
                     y = clamped;
                 }
                 if (coverTop + y < 0) y = -coverTop;
-                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
+                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, Cover = cover, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) - Math.Min(0, y) };
             }
             else
             {
                 double size = 34.0, icon = 18.0, inner = 20.0, inset = size / 16.0;
                 double x = cover - inset - size * 0.5, y = cover - inset - size * 0.5;
-                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) };
+                return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, X = x, Y = y, Cover = cover, TotalWidth = Math.Max(cover, x + size), TotalHeight = Math.Max(cover, y + size) };
             }
         }
     }

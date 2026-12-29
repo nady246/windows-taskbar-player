@@ -206,8 +206,12 @@ namespace TaskbarPlayer
                     bool ok = !string.IsNullOrEmpty(code) && error == null;
                     try
                     {
-                        await Answer(s, "200 OK", "<!doctype html><meta charset=utf-8><title>TASKBAR PLAYER</title><body style='font:18px Segoe UI;text-align:center;margin-top:20vh'>"
-                            + (ok ? "<p dir=rtl>האישור התקבל. אפשר לסגור את הדף.</p><p>Approved. You can close this page.</p>"
+                        await Answer(s, "200 OK", "<!doctype html><meta charset=utf-8><title>TASKBAR PLAYER</title><body style='font:18px Segoe UI,sans-serif;text-align:center;margin-top:18vh'>"
+                            + (ok ? "<h1 dir=rtl style='font-size:28px;margin:0 0 8px'>הכול מוכן! אפשר לסגור את הדף הזה.</h1>"
+                                  + "<p dir=rtl style='font-size:16px;color:#666;margin:0 0 28px'>ממשיכים בנגן.</p>"
+                                  + "<h1 style='font-size:28px;margin:0 0 8px'>All done! You can close this tab.</h1>"
+                                  + "<p style='font-size:16px;color:#666;margin:0'>Continue in the player.</p>"
+                                  + "<script>setTimeout(function(){try{window.close()}catch(e){}},1500)</script>"
                                   : "<p dir=rtl>החיבור בוטל. אפשר לסגור את הדף.</p><p>Cancelled. You can close this page.</p>"), ct).ConfigureAwait(false);
                     }
                     catch (Exception) { }             // the browser left early, the answer still counts

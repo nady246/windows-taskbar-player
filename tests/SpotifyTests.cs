@@ -49,6 +49,7 @@ namespace TaskbarPlayer.Tests
             T.Case("Corrupt JSON in store is not connected without crash", TestCorruptJsonInStore);
             T.Case("ClientIdIn parses valid IDs and dashboard URLs and rejects bad inputs", TestClientIdIn);
             T.Case("CheckClientAsync handles invalid_grant invalid_client 500 and network failure", TestCheckClientAsync);
+            T.Case("Callback HTML pages: success has window.close and both languages, cancelled has no script", TestCallbackPages);
         }
 
         private static void TestConnectFullFlow()
@@ -945,6 +946,52 @@ namespace TaskbarPlayer.Tests
                 ExpectSpotifyError(() => WaitTask(cancelClient.CheckClientAsync(id, cts.Token), "check cancelled"),
                     SpotifyError.Cancelled, "cancelled => Cancelled");
             }
+        }
+
+        private static void TestCallbackPages()
+        {
+            var clock = new FakeClock(BaseUtc);
+            string okResp = null;
+            Task okCb = null;
+            var okHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    "{\"access_token\":\"cb-acc\",\"expires_in\":3600,\"refresh_token\":\"cb-ref\"}")));
+            var okClient = new SpotifyClient(new MemoryTokenStore(null), okHandler, clock.UtcNow);
+            var okTask = okClient.ConnectAsync(TestClientId, authUrl =>
+            {
+                var q = ParseQueryFromUrl(authUrl);
+                int port = ExtractLoopbackPort(GetOrEmpty(q, "redirect_uri"));
+                string state = GetOrEmpty(q, "state");
+                okCb = Task.Run(() => { okResp = SendLoopbackGet(port, "/callback?code=cb-secret-code&state=" + Uri.EscapeDataString(state)); });
+            }, CancellationToken.None);
+            WaitTask(okTask, "callback ok connect");
+            if (okCb != null) WaitTask(okCb, "callback ok response");
+
+            T.Ok(okResp != null && okResp.IndexOf("window.close", StringComparison.Ordinal) >= 0, "success page has window.close");
+            T.Ok(okResp.IndexOf("הכול מוכן! אפשר לסגור את הדף הזה.", StringComparison.Ordinal) >= 0, "success page has Hebrew title");
+            T.Ok(okResp.IndexOf("ממשיכים בנגן.", StringComparison.Ordinal) >= 0, "success page has Hebrew subtitle");
+            T.Ok(okResp.IndexOf("All done! You can close this tab.", StringComparison.Ordinal) >= 0, "success page has English title");
+            T.Ok(okResp.IndexOf("Continue in the player.", StringComparison.Ordinal) >= 0, "success page has English subtitle");
+            T.Ok(okResp.IndexOf("cb-secret-code", StringComparison.Ordinal) < 0, "success page does not echo code");
+
+            string cancelResp = null;
+            Task cancelCb = null;
+            var cancelHandler = new FakeHandler((req, rec, ct) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+            var cancelClient = new SpotifyClient(new MemoryTokenStore(null), cancelHandler, clock.UtcNow);
+            var cancelTask = cancelClient.ConnectAsync(TestClientId, authUrl =>
+            {
+                var q = ParseQueryFromUrl(authUrl);
+                int port = ExtractLoopbackPort(GetOrEmpty(q, "redirect_uri"));
+                string state = GetOrEmpty(q, "state");
+                cancelCb = Task.Run(() => { cancelResp = SendLoopbackGet(port, "/callback?error=access_denied&state=" + Uri.EscapeDataString(state)); });
+            }, CancellationToken.None);
+            ExpectSpotifyError(() => WaitTask(cancelTask, "callback cancel connect"), SpotifyError.Cancelled, "callback cancel => Cancelled");
+            if (cancelCb != null) WaitTask(cancelCb, "callback cancel response");
+
+            T.Ok(cancelResp != null && cancelResp.IndexOf("החיבור בוטל. אפשר לסגור את הדף.", StringComparison.Ordinal) >= 0, "cancelled page keeps Hebrew text");
+            T.Ok(cancelResp.IndexOf("Cancelled. You can close this page.", StringComparison.Ordinal) >= 0, "cancelled page keeps English text");
+            T.Ok(cancelResp.IndexOf("<script", StringComparison.OrdinalIgnoreCase) < 0 && cancelResp.IndexOf("window.close", StringComparison.Ordinal) < 0, "cancelled page has no script");
         }
 
         // --- Helpers ---

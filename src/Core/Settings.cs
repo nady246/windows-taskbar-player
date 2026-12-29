@@ -12,7 +12,7 @@ namespace TaskbarPlayer
         public bool Welcomed { get; set; }
         public bool SpotifyLater { get; set; }
         public bool? SpinDisc { get; set; }            // null follows the animation setting in Windows
-        public string Language { get; set; }            // "he", "en", or null to follow Windows
+        public string Language { get; set; }            // "en" on a new install, "he", or null to follow Windows
         public string SpotifyClientId { get; set; }
 
         public static string FolderForTests;
@@ -26,7 +26,7 @@ namespace TaskbarPlayer
 
         public static Settings Load(string path)
         {
-            if (!File.Exists(path)) return new Settings { AllMonitors = true };
+            if (!File.Exists(path)) return new Settings { AllMonitors = true, Language = "en" };
             try
             {
                 return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path, Encoding.UTF8)) ?? new Settings();

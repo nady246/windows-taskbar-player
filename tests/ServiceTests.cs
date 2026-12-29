@@ -60,16 +60,26 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues; public string NewTokens; public Task Hold;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
+                if (NetworkDown && !u.Contains("/api/token")) throw new HttpRequestException("down");
                 if (m.Method == HttpMethod.Put) { if (PutStatus == HttpStatusCode.OK) Added.Add(System.Uri.UnescapeDataString(u.Substring(u.IndexOf("uris=") + 5))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
                 if (u.Contains("/api/token") && NewTokens != null) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(NewTokens) };
-                if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"invalid_grant\"}") };
+                if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"" + TokenError + "\"}") };
                 if (u.Contains("/contains") && SavedStatus != HttpStatusCode.OK) return new HttpResponseMessage(SavedStatus) { Content = new StringContent("") };
                 if (u.Contains("/contains")) body = Saved ? "[true]" : "[false]";
-                else { Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold; }
+                else
+                {
+                    if (QueueStatus != HttpStatusCode.OK)
+                    {
+                        var r = new HttpResponseMessage(QueueStatus) { Content = new StringContent("") };
+                        if ((int)QueueStatus == 429) r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
+                        return r;
+                    }
+                    Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold;
+                }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
             }
         }
@@ -88,7 +98,9 @@ namespace TaskbarPlayer.Tests
         {
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             string missing = System.IO.Path.Combine(dir, "missing-" + Guid.NewGuid().ToString("N") + ".json");
-            T.Ok(Settings.Load(missing).AllMonitors, "settings: new install defaults AllMonitors to true");
+            Settings s0 = Settings.Load(missing);
+            T.Ok(s0.AllMonitors, "settings: new install defaults AllMonitors to true");
+            T.Ok(s0.Language == "en", "settings: missing file defaults Language to en");
 
             string existing = System.IO.Path.Combine(dir, "existing-" + Guid.NewGuid().ToString("N") + ".json");
             try
@@ -96,6 +108,7 @@ namespace TaskbarPlayer.Tests
                 System.IO.File.WriteAllText(existing, "{\"Welcomed\":true}");
                 Settings s1 = Settings.Load(existing);
                 T.Ok(!s1.AllMonitors && s1.Welcomed, "settings: existing file without AllMonitors stays false");
+                T.Ok(s1.Language == null, "settings: existing file without Language stays null");
 
                 System.IO.File.WriteAllText(existing, "{\"AllMonitors\":false,\"Welcomed\":true}");
                 T.Ok(!Settings.Load(existing).AllMonitors, "settings: existing file with AllMonitors=false stays false");
@@ -109,9 +122,104 @@ namespace TaskbarPlayer.Tests
             finally { if (System.IO.File.Exists(existing)) System.IO.File.Delete(existing); }
         }
 
+        static Store ExpiredStore()
+        {
+            return new Store { Json = "{\"clientId\":\"c\",\"access\":\"a\",\"refresh\":\"r\",\"scope\":\"user-modify-playback-state\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(-1).Ticks + "\"}" };
+        }
+
+        static async Task ConnectionLostTests()
+        {
+            var oldOpener = App.Opener;
+            try
+            {
+                // invalid_grant -> ConnectionLost raised once, after Changed & state update, NeedsRepair true
+                var w = new Web { TokenError = "invalid_grant" };
+                var s = New(w, ExpiredStore());
+                int lost = 0, changed = 0, changedAtLost = -1;
+                bool loadingAtLost = true, repairAtLost = false;
+                SpotifyError errAtLost = SpotifyError.Unknown;
+                s.Changed += delegate { changed++; };
+                s.ConnectionLost += delegate { lost++; changedAtLost = changed; loadingAtLost = s.Loading; repairAtLost = s.NeedsRepair; errAtLost = s.Error == null ? SpotifyError.Unknown : s.Error.Error; };
+                await s.RefreshAsync();
+                T.Ok(lost == 1 && !s.IsConnected && s.NeedsRepair, "invalid_grant: raises ConnectionLost once and sets NeedsRepair");
+                T.Ok(changedAtLost == changed && changed >= 2 && !loadingAtLost && repairAtLost && errAtLost == SpotifyError.AuthExpired, "invalid_grant: ConnectionLost fires after state update and Changed");
+                await s.RefreshAsync();
+                T.Ok(lost == 1, "invalid_grant: not raised again on subsequent call");
+
+                // can be raised again after a successful sign-in; NeedsRepair clears on sign-in
+                App.Opener = Approve;
+                w.NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":10}";
+                await s.SignInAsync("c");
+                T.Ok(s.IsConnected && !s.NeedsRepair && lost == 1, "sign-in succeeds: clears NeedsRepair without raising ConnectionLost");
+                w.NewTokens = null; w.TokenError = "invalid_grant";
+                await s.RefreshAsync();
+                T.Ok(lost == 2 && s.NeedsRepair, "after successful sign-in, ConnectionLost can be raised again");
+
+                // Disconnect clears NeedsRepair and does NOT raise ConnectionLost
+                s.Disconnect();
+                T.Ok(!s.NeedsRepair && lost == 2, "Disconnect clears NeedsRepair without raising ConnectionLost");
+
+                // invalid_client (deleted app): IsConnected stays true, ConnectionLost raised once even across multiple calls
+                w = new Web { TokenError = "invalid_client" };
+                s = New(w, ExpiredStore());
+                lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync();
+                T.Ok(lost == 1 && s.IsConnected && s.NeedsRepair && s.Error != null && s.Error.Error == SpotifyError.BadClientId, "invalid_client: raises ConnectionLost once, stays connected, NeedsRepair true");
+                await s.RefreshAsync();
+                T.Ok(lost == 1 && s.NeedsRepair, "invalid_client: second call does not raise ConnectionLost again");
+
+                // failed sign-in does not clear NeedsRepair or raise ConnectionLost
+                App.Opener = delegate(string url)
+                {
+                    string back = null, state = null;
+                    foreach (string part in url.Substring(url.IndexOf('?') + 1).Split('&')) { if (part.StartsWith("redirect_uri=")) back = System.Uri.UnescapeDataString(part.Substring(13)); if (part.StartsWith("state=")) state = part.Substring(6); }
+                    Task.Run(async delegate { using (var h = new HttpClient()) await h.GetStringAsync(back + "?error=access_denied&state=" + state); });
+                };
+                await s.SignInAsync("c");
+                T.Ok(lost == 1 && s.NeedsRepair, "failed sign-in: keeps NeedsRepair and does not raise ConnectionLost");
+
+                // LikeAsync (SaveAsync) triggers ConnectionLost on AuthExpired / BadClientId
+                w = new Web { PutStatus = HttpStatusCode.Unauthorized, TokenError = "invalid_client" };
+                s = New(w, new Store());
+                lost = 0; s.ConnectionLost += delegate { lost++; };
+                var one = Song("Intro", "One");
+                await s.RefreshAsync();
+                await s.LikeAsync(delegate { return one; });
+                T.Ok(lost == 1 && s.NeedsRepair && s.Notice != null && s.Notice.Error == SpotifyError.BadClientId, "LikeAsync: invalid_client raises ConnectionLost once");
+
+                // JumpAsync triggers ConnectionLost on AuthExpired / BadClientId
+                w = new Web { TokenError = "invalid_grant" };
+                s = New(w, ExpiredStore());
+                lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.JumpAsync(Pick("9"), 0);
+                T.Ok(lost == 1 && s.NeedsRepair && s.Notice != null && s.Notice.Error == SpotifyError.AuthExpired, "JumpAsync: invalid_grant raises ConnectionLost once");
+
+                // Not raised for network failure, 429, 403, or Disconnect
+                w = new Web { NetworkDown = true };
+                s = New(w, new Store()); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync();
+                T.Ok(lost == 0 && !s.NeedsRepair && s.Error != null && s.Error.Error == SpotifyError.Network, "network failure: no ConnectionLost, no NeedsRepair");
+
+                w = new Web { QueueStatus = (HttpStatusCode)429 };
+                s = New(w, new Store()); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync();
+                T.Ok(lost == 0 && !s.NeedsRepair && s.Error != null && s.Error.Error == SpotifyError.RateLimited, "429: no ConnectionLost, no NeedsRepair");
+
+                w = new Web { QueueStatus = HttpStatusCode.Forbidden };
+                s = New(w, new Store()); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync();
+                T.Ok(lost == 0 && !s.NeedsRepair && s.Error != null && s.Error.Error == SpotifyError.Forbidden, "403: no ConnectionLost, no NeedsRepair");
+
+                s.Disconnect();
+                T.Ok(lost == 0 && !s.NeedsRepair, "Disconnect: no ConnectionLost");
+            }
+            finally { App.Opener = oldOpener; }
+        }
+
         static async Task Run()
         {
             SettingsDefaults();
+            await ConnectionLostTests();
             await Jumps(); await Address();
             var checkWeb = new Web(); var checkSvc = New(checkWeb, new Store());
             T.Ok(await checkSvc.CheckClientAsync("0123456789abcdef0123456789abcdef", CancellationToken.None), "service exposes CheckClientAsync");
