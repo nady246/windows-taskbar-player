@@ -25,6 +25,14 @@ Note: Vertical taskbars and Windows 10 are not supported.
 
 TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliated with Spotify or Microsoft.
 
+### What's New (1.0.1)
+
+• With two or more screens, the panel now always stays on the screen you opened it from. It could run onto the screen below.
+• On a low screen, the queue scrolls inside the panel.
+• Pressing Alt+F4 on the panel no longer stops it from opening again.
+• The Spotify queue stays visible when checking Liked Songs fails, and refreshes correctly when the song changes quickly.
+• Clicking a later copy of the playing song in the queue now goes to it.
+
 ### Product Features
 
 1. Shows current track artwork, title, and artist beside the Windows 11 Start button.
@@ -67,6 +75,14 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 הערה: שורת משימות אנכית ו-Windows 10 אינם נתמכים.
 
 TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת על ידי Spotify או Microsoft, אינה מאושרת על ידן ואינה קשורה אליהן.
+
+### מה חדש (1.0.1)
+
+• כשמחוברים שני מסכים או יותר, החלונית נשארת תמיד במסך שממנו נפתחה. קודם היא יכלה לגלוש למסך שמתחת.
+• במסך נמוך, התור נגלל בתוך החלונית.
+• לחיצה על Alt+F4 בחלונית כבר לא מונעת ממנה להיפתח שוב.
+• התור של Spotify נשאר מוצג גם כשבדיקת "שירים שאהבתי" נכשלת, ומתעדכן נכון כשהשיר מתחלף מהר.
+• לחיצה בתור על עותק נוסף של השיר שמתנגן עוברת אליו.
 
 ### תכונות המוצר
 
