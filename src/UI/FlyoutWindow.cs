@@ -128,6 +128,7 @@ namespace TaskbarPlayer
 
         public void OpenAt(TaskbarState state, bool showSettings)
         {
+            if (IsVisible && anchor != null && anchor.Taskbar != state.Taskbar) CloseIt();   // hide while changing screens so it doesn't flash at the old size
             // read once here; an auto-hiding taskbar may later slide onto the neighbour monitor
             work = Work(state.Taskbar); anchor = state;
             IntPtr front = Native.GetForegroundWindow(); if (front != handle && Native.PidOf(front) != ownPid) previous = front;

@@ -53,14 +53,25 @@ static class PanelLive
         var bars = new List<IntPtr> { FindWindow("Shell_TrayWnd", null) }; IntPtr h = IntPtr.Zero;
         while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) bars.Add(h);
         Console.WriteLine(bars.Count + " taskbar(s)");
-        foreach (IntPtr first in bars) foreach (IntPtr second in bars) foreach (bool settings in new[] { false, true })
+        foreach (IntPtr first in bars) foreach (IntPtr second in bars)
         {
-            // a new panel each time: opened on one screen, closed, opened on another
-            Set(app, "Spotify", new SpotifyService(new SpotifyClient(new Store(), new Web(), delegate { return DateTime.UtcNow; })));
-            var panel = new FlyoutWindow(app); app.Spotify.Changed += delegate { if (panel.IsVisible) panel.Update(); };
-            await Open(app, panel, first, settings, bars.IndexOf(first) + " first" + (settings ? ", settings" : ""));
-            if (first != second) await Open(app, panel, second, settings, bars.IndexOf(second) + " after " + bars.IndexOf(first) + (settings ? ", settings" : ""));
-            panel.CloseForGood();
+            foreach (bool settings in new[] { false, true })
+            {
+                // a new panel each time: opened on one screen, closed, opened on another
+                Set(app, "Spotify", new SpotifyService(new SpotifyClient(new Store(), new Web(), delegate { return DateTime.UtcNow; })));
+                var panel = new FlyoutWindow(app); app.Spotify.Changed += delegate { if (panel.IsVisible) panel.Update(); };
+                await Open(app, panel, first, settings, bars.IndexOf(first) + " first" + (settings ? ", settings" : ""));
+                if (first != second) await Open(app, panel, second, settings, bars.IndexOf(second) + " after " + bars.IndexOf(first) + (settings ? ", settings" : ""));
+                panel.CloseForGood();
+            }
+            if (first != second)
+            {
+                Set(app, "Spotify", new SpotifyService(new SpotifyClient(new Store(), new Web(), delegate { return DateTime.UtcNow; })));
+                var panel = new FlyoutWindow(app); app.Spotify.Changed += delegate { if (panel.IsVisible) panel.Update(); };
+                await Open(app, panel, first, false, bars.IndexOf(first) + " open", true);
+                await Open(app, panel, second, true, bars.IndexOf(second) + " while open on " + bars.IndexOf(first) + ", settings", false, first);
+                panel.CloseForGood();
+            }
         }
         foreach (IntPtr bar in bars) await Low(app, bar, bars.IndexOf(bar) + ", low screen");
     }
@@ -85,29 +96,32 @@ static class PanelLive
         panel.CloseIt(); panel.CloseForGood(); app.Media.Players.Clear(); await Task.Delay(100);
     }
 
-    static async Task Open(App app, FlyoutWindow panel, IntPtr bar, bool settings, string name)
+    static bool Inside(RectI r, RectI w) { return r.Left >= w.Left && r.Top >= w.Top && r.Right <= w.Right && r.Bottom <= w.Bottom; }
+
+    static async Task Open(App app, FlyoutWindow panel, IntPtr bar, bool settings, string name, bool leaveOpen = false, IntPtr fromBar = default(IntPtr))
     {
         RectI b; GetWindowRect(bar, out b); double scale = GetDpiForWindow(bar) / 96.0; var mi = new MI { cb = 40 }; GetMonitorInfo(MonitorFromWindow(bar, 2), ref mi);
+        var from = new MI { cb = 40 }; bool hasFrom = fromBar != IntPtr.Zero && GetMonitorInfo(MonitorFromWindow(fromBar, 2), ref from);
         int left = b.Left + (int)(8 * scale); var state = new TaskbarState { Taskbar = bar, Scale = scale, Placement = new Placement { Mode = BarMode.Full, OpensUp = b.Top + b.Bottom >= mi.Mon.Top + mi.Mon.Bottom, Rect = new RectI(left, b.Top, left + (int)(295 * scale), b.Bottom) } };
-        IntPtr h = new WindowInteropHelper(panel).Handle; string seen = "", lastRect = ""; int outside = 0; bool stop = false; var clock = System.Diagnostics.Stopwatch.StartNew();
+        IntPtr h = new WindowInteropHelper(panel).Handle; string seen = "", lastRect = ""; int outside = 0; bool stop = false, returned = false; var clock = System.Diagnostics.Stopwatch.StartNew();
         var watch = new Thread(delegate()
         {
             while (!Volatile.Read(ref stop))
             {
                 RectI r; if (IsWindowVisible(h) && GetWindowRect(h, out r))
                 {
-                    bool bad = r.Left < mi.Work.Left || r.Top < mi.Work.Top || r.Right > mi.Work.Right || r.Bottom > mi.Work.Bottom; if (bad) outside++;
+                    bool bad = !Inside(r, mi.Work) && !(hasFrom && !Volatile.Read(ref returned) && Inside(r, from.Work)); if (bad) outside++;
                     string s = r + " dpi " + GetDpiForWindow(h); if (s != lastRect) { lastRect = s; seen += "\n       " + clock.ElapsedMilliseconds + " ms: " + s + (bad ? "  OUTSIDE" : ""); }
                 }
                 Thread.Sleep(2);
             }
         }) { IsBackground = true }; watch.Start();
-        panel.OpenAt(state, settings); var t = app.Spotify.RefreshAsync(); await Task.Delay(1100);
+        panel.OpenAt(state, settings); Volatile.Write(ref returned, true); var t = app.Spotify.RefreshAsync(); await Task.Delay(1100);
         RectI e; GetWindowRect(h, out e); bool shown = IsWindowVisible(h); Volatile.Write(ref stop, true); watch.Join();
         Console.WriteLine("screen " + name + ", work " + mi.Work + ", scale " + scale + seen);
         Ok(shown, name + ": stays open"); Ok(e.Left >= mi.Work.Left && e.Top >= mi.Work.Top && e.Right <= mi.Work.Right && e.Bottom <= mi.Work.Bottom, name + ": ends inside its screen: " + e);
         Ok(outside == 0, name + ": never seen outside its screen (" + outside + " samples)");
         if (shots != null) using (var bmp = new System.Drawing.Bitmap(mi.Mon.Width / 2, mi.Mon.Height)) { using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(mi.Mon.Left, mi.Mon.Top, 0, 0, bmp.Size); bmp.Save(System.IO.Path.Combine(shots, "panel-" + name.Replace(", ", "-").Replace(' ', '-') + ".png")); }
-        panel.CloseIt(); await Task.Delay(100);
+        if (!leaveOpen) { panel.CloseIt(); await Task.Delay(100); }
     }
 }
