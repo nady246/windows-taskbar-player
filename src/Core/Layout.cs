@@ -59,6 +59,19 @@ namespace TaskbarPlayer
 
         static double Center(RectI r) { return (r.Left + (double)r.Right) / 2; }
 
+        /// <summary>Places the flyout panel inside work minus gap; if larger than the space, keeps its top and left edges inside.</summary>
+        public static RectI Panel(RectI work, RectI bar, bool hidden, bool opensUp, double scale, int width, int height)
+        {
+            int gap = (int)Math.Round(12 * (scale > 0 ? scale : 1.0));
+            int x = hidden ? work.Left + gap : bar.Left + bar.Width / 2 - width / 2;
+            x = Math.Max(work.Left + gap, Math.Min(x, work.Right - gap - width));
+            int y = opensUp
+                ? Math.Min(hidden ? work.Bottom : bar.Top, work.Bottom) - gap - height
+                : Math.Max(hidden ? work.Top : bar.Bottom, work.Top) + gap;
+            y = Math.Max(work.Top + gap, Math.Min(y, work.Bottom - gap - height));
+            return new RectI(x, y, x + width, y + height);
+        }
+
         static Placement Beside(TaskbarSnapshot s, RectI anchor, bool toLeft, double scale, bool opensUp)
         {
             int edge = toLeft ? anchor.Left : anchor.Right;

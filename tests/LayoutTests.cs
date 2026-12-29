@@ -17,6 +17,7 @@ namespace TaskbarPlayer.Tests
             RunEmptyEdgeCaseTests();
             RunRealSampleTest();
             RunRandomisedPropertyTest();
+            RunPanelTests();
         }
 
         private static bool IsEmptyRect(RectI r)
@@ -926,6 +927,231 @@ namespace TaskbarPlayer.Tests
                 }
 
                 T.Ok(failures == 0, "PropertyTest 5000 snapshots (failures=" + failures + (firstError != null ? ", first: " + firstError : "") + ")");
+            });
+        }
+
+        private static void ExpectRect(RectI expected, RectI actual, string prefix)
+        {
+            T.Eq(expected.Left, actual.Left, prefix + ": Left");
+            T.Eq(expected.Top, actual.Top, prefix + ": Top");
+            T.Eq(expected.Right, actual.Right, prefix + ": Right");
+            T.Eq(expected.Bottom, actual.Bottom, prefix + ": Bottom");
+        }
+
+        private static void RunPanelTests()
+        {
+            T.Case("Panel_MonitorAbove_Repro175", () =>
+            {
+                // Laptop above external (0,-1600,2560,0, 175%): taskbar at bottom (-84..0), gap=21.
+                RectI work = new RectI(0, -1600, 2560, -84);
+                RectI barLeft = new RectI(14, -84, 504, 0);
+                RectI r1 = Layout.Panel(work, barLeft, false, true, 1.75, 630, 868);
+                ExpectRect(new RectI(21, -973, 651, -105), r1, "AboveLeftClamped");
+                T.Ok(IsInside(r1, work), "AboveLeftClamped: inside work");
+
+                RectI barMid = new RectI(900, -84, 1390, 0);
+                RectI r2 = Layout.Panel(work, barMid, false, true, 1.75, 630, 868);
+                ExpectRect(new RectI(830, -973, 1460, -105), r2, "AboveCentred");
+                T.Ok(IsInside(r2, work), "AboveCentred: inside work");
+            });
+
+            T.Case("Panel_MonitorBelow_Left_Right", () =>
+            {
+                // Below another monitor (positive Y offset)
+                RectI workBelow = new RectI(0, 1080, 1920, 2112);
+                RectI rBelow = Layout.Panel(workBelow, new RectI(700, 2112, 1000, 2160), false, true, 1.0, 360, 500);
+                ExpectRect(new RectI(670, 1600, 1030, 2100), rBelow, "Below");
+                T.Ok(IsInside(rBelow, workBelow), "Below: inside work");
+
+                // Left of another monitor (negative X)
+                RectI workLeft = new RectI(-1920, 0, 0, 1032);
+                RectI rLeft = Layout.Panel(workLeft, new RectI(-1200, 1032, -900, 1080), false, true, 1.0, 360, 480);
+                ExpectRect(new RectI(-1230, 540, -870, 1020), rLeft, "Left");
+                T.Ok(IsInside(rLeft, workLeft), "Left: inside work");
+
+                // Right of another monitor (positive X offset)
+                RectI workRight = new RectI(2560, 0, 4480, 1032);
+                RectI rRight = Layout.Panel(workRight, new RectI(3200, 1032, 3500, 1080), false, true, 1.25, 450, 600);
+                ExpectRect(new RectI(3125, 417, 3575, 1017), rRight, "Right");
+                T.Ok(IsInside(rRight, workRight), "Right: inside work");
+            });
+
+            T.Case("Panel_AllScales", () =>
+            {
+                RectI work = new RectI(0, 0, 2560, 1520);
+                RectI bar = new RectI(1000, 1520, 1300, 1600);
+                double[] scales = new double[] { 1.0, 1.25, 1.5, 1.75, 2.0 };
+                int[] gaps = new int[] { 12, 15, 18, 21, 24 };
+                for (int i = 0; i < scales.Length; i++)
+                {
+                    int g = gaps[i];
+                    string tag = "Scale" + scales[i];
+                    RectI r = Layout.Panel(work, bar, false, true, scales[i], 360, 400);
+                    ExpectRect(new RectI(970, 1520 - g - 400, 1330, 1520 - g), r, tag);
+                    RectI rh = Layout.Panel(work, bar, true, true, scales[i], 360, 400);
+                    ExpectRect(new RectI(g, 1520 - g - 400, g + 360, 1520 - g), rh, tag + "_Hidden");
+                }
+            });
+
+            T.Case("Panel_BottomAndTopTaskbar", () =>
+            {
+                RectI workBottom = new RectI(0, 0, 1920, 1032);
+                RectI rb = Layout.Panel(workBottom, new RectI(800, 1032, 1100, 1080), false, true, 1.0, 360, 400);
+                ExpectRect(new RectI(770, 620, 1130, 1020), rb, "BottomBar");
+
+                RectI workTop = new RectI(0, 48, 1920, 1080);
+                RectI rt = Layout.Panel(workTop, new RectI(800, 0, 1100, 48), false, false, 1.0, 360, 400);
+                ExpectRect(new RectI(770, 60, 1130, 460), rt, "TopBar");
+
+                // Top taskbar on a monitor above another (negative Y)
+                RectI workTopNeg = new RectI(0, -1516, 2560, 0);
+                RectI rtn = Layout.Panel(workTopNeg, new RectI(500, -1600, 900, -1516), false, false, 1.75, 630, 700);
+                ExpectRect(new RectI(385, -1495, 1015, -795), rtn, "TopBarNegY");
+                T.Ok(IsInside(rtn, workTopNeg), "TopBarNegY: inside work");
+            });
+
+            T.Case("Panel_NearLeftAndRightEdges", () =>
+            {
+                RectI work = new RectI(0, 0, 1920, 1032);
+                RectI rl = Layout.Panel(work, new RectI(8, 1032, 48, 1080), false, true, 1.0, 360, 400);
+                ExpectRect(new RectI(12, 620, 372, 1020), rl, "NearLeft");
+
+                RectI rr = Layout.Panel(work, new RectI(1860, 1032, 1912, 1080), false, true, 1.0, 360, 400);
+                ExpectRect(new RectI(1548, 620, 1908, 1020), rr, "NearRight");
+
+                RectI negWork = new RectI(-1920, 0, 0, 1032);
+                RectI nrl = Layout.Panel(negWork, new RectI(-1912, 1032, -1872, 1080), false, true, 1.0, 360, 400);
+                ExpectRect(new RectI(-1908, 620, -1548, 1020), nrl, "NegNearLeft");
+
+                RectI nrr = Layout.Panel(negWork, new RectI(-52, 1032, -8, 1080), false, true, 1.0, 360, 400);
+                ExpectRect(new RectI(-372, 620, -12, 1020), nrr, "NegNearRight");
+            });
+
+            T.Case("Panel_Hidden", () =>
+            {
+                RectI work = new RectI(0, 0, 1920, 1080);
+                RectI up = Layout.Panel(work, new RectI(900, 900, 1200, 950), true, true, 1.0, 360, 400);
+                ExpectRect(new RectI(12, 668, 372, 1068), up, "HiddenUp");
+
+                RectI down = Layout.Panel(work, new RectI(900, 900, 1200, 950), true, false, 1.5, 540, 600);
+                ExpectRect(new RectI(18, 18, 558, 618), down, "HiddenDown");
+            });
+
+            T.Case("Panel_ExactHeightAndTooTall", () =>
+            {
+                RectI work = new RectI(0, 0, 1920, 1032);
+                // Space is 1032 - 24 = 1008
+                RectI exactUp = Layout.Panel(work, new RectI(800, 1032, 1100, 1080), false, true, 1.0, 360, 1008);
+                ExpectRect(new RectI(770, 12, 1130, 1020), exactUp, "ExactHeightUp");
+                T.Ok(IsInside(exactUp, work), "ExactHeightUp: inside work");
+
+                RectI exactDown = Layout.Panel(work, new RectI(800, -48, 1100, 0), false, false, 1.0, 360, 1008);
+                ExpectRect(new RectI(770, 12, 1130, 1020), exactDown, "ExactHeightDown");
+                T.Ok(IsInside(exactDown, work), "ExactHeightDown: inside work");
+
+                // Too tall: keep top edge inside work minus gap and preserve height
+                RectI negWork = new RectI(0, -800, 1280, -48);
+                RectI tallUp = Layout.Panel(negWork, new RectI(400, -48, 700, 0), false, true, 1.0, 360, 900);
+                ExpectRect(new RectI(370, -788, 730, 112), tallUp, "TooTallUp");
+
+                RectI tallDown = Layout.Panel(negWork, new RectI(400, -848, 700, -800), false, false, 1.0, 360, 900);
+                ExpectRect(new RectI(370, -788, 730, 112), tallDown, "TooTallDown");
+
+                // Too wide: keep left edge inside work minus gap and preserve width
+                RectI narrowWork = new RectI(-500, 0, -200, 800);
+                RectI wide = Layout.Panel(narrowWork, new RectI(-300, 800, -210, 848), false, true, 1.0, 360, 200);
+                ExpectRect(new RectI(-488, 588, -128, 788), wide, "TooWide");
+            });
+
+            T.Case("Panel_PropertyTest_5000Random", () =>
+            {
+                Random rng = new Random(20261229);
+                double[] scales = new double[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.5 };
+                int failures = 0;
+                string firstError = null;
+
+                for (int i = 0; i < 5000; i++)
+                {
+                    int wl = rng.Next(-3840, 3841);
+                    int wt = rng.Next(-2160, 2161);
+                    int ww = rng.Next(200, 3841);
+                    int wh = rng.Next(200, 2161);
+                    RectI work = new RectI(wl, wt, wl + ww, wt + wh);
+
+                    double scale = scales[rng.Next(scales.Length)];
+                    int gap = (int)Math.Round(12 * scale);
+                    bool hidden = rng.Next(100) < 20;
+                    bool opensUp = rng.Next(2) == 0;
+
+                    int barW = rng.Next(0, Math.Max(1, ww));
+                    int barH = (int)Math.Round(48 * scale);
+                    int barL = wl + rng.Next(-200, ww + 201);
+                    int barT;
+                    int barKind = rng.Next(4);
+                    if (barKind == 0) barT = work.Bottom;
+                    else if (barKind == 1) barT = work.Top - barH;
+                    else if (barKind == 2) barT = work.Bottom - rng.Next(-40, barH + 40);
+                    else barT = work.Top + rng.Next(-40, wh + 40);
+                    RectI bar = new RectI(barL, barT, barL + barW, barT + barH);
+
+                    int availW = ww - 2 * gap;
+                    int availH = wh - 2 * gap;
+                    int width, height;
+                    int sizeKind = rng.Next(100);
+                    if (sizeKind < 75 && availW > 1 && availH > 1)
+                    {
+                        width = rng.Next(1, availW + 1);
+                        height = rng.Next(1, availH + 1);
+                    }
+                    else if (sizeKind < 85 && availW > 1 && availH > 1)
+                    {
+                        width = availW;
+                        height = availH;
+                    }
+                    else
+                    {
+                        width = rng.Next(1, ww + 400);
+                        height = rng.Next(1, wh + 400);
+                    }
+
+                    RectI r = Layout.Panel(work, bar, hidden, opensUp, scale, width, height);
+
+                    if (r.Width != width || r.Height != height)
+                    {
+                        failures++;
+                        if (firstError == null) firstError = "iter " + i + " size changed";
+                        continue;
+                    }
+
+                    bool fitsX = width <= availW;
+                    bool fitsY = height <= availH;
+                    if (fitsX && fitsY)
+                    {
+                        if (!IsInside(r, work) || r.Left < work.Left + gap || r.Right > work.Right - gap || r.Top < work.Top + gap || r.Bottom > work.Bottom - gap)
+                        {
+                            failures++;
+                            if (firstError == null) firstError = "iter " + i + " rect " + r + " left work " + work + " (gap=" + gap + ")";
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        if (!fitsX && r.Left != work.Left + gap)
+                        {
+                            failures++;
+                            if (firstError == null) firstError = "iter " + i + " wide panel left=" + r.Left + " != " + (work.Left + gap);
+                            continue;
+                        }
+                        if (!fitsY && r.Top != work.Top + gap)
+                        {
+                            failures++;
+                            if (firstError == null) firstError = "iter " + i + " tall panel top=" + r.Top + " != " + (work.Top + gap);
+                            continue;
+                        }
+                    }
+                }
+
+                T.Ok(failures == 0, "Panel PropertyTest 5000 cases (failures=" + failures + (firstError != null ? ", first: " + firstError : "") + ")");
             });
         }
     }

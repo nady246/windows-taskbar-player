@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -22,13 +23,14 @@ namespace TaskbarPlayer
         readonly IntPtr handle;
         readonly DispatcherTimer clock, keySeek;
         readonly Dictionary<string, BitmapImage> covers = new Dictionary<string, BitmapImage>();
-        readonly StackPanel main = new StackPanel(), settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
+        readonly DockPanel main = new DockPanel();
+        readonly StackPanel settings = new StackPanel(), lists = new StackPanel(), players = new StackPanel(), spotifyBox = new StackPanel();
         readonly Border art; readonly TextBlock title, artist, source, elapsed, total, startupNote;
         readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
         readonly ScrollViewer scroll, settingsScroll;
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         IntPtr previous; int openedAt;
-        TaskbarState anchor; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey; string typedId;
+        TaskbarState anchor; RectI work; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey; string typedId;
 
         public bool ShowsSettings { get { return settingsScroll.Visibility == Visibility.Visible; } }
 
@@ -53,7 +55,7 @@ namespace TaskbarPlayer
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition()); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(art); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
-            main.Children.Add(head);
+            DockPanel.SetDock(head, Dock.Top); main.Children.Add(head);
 
             keySeek = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
             keySeek.Tick += delegate { CommitSeek(); };
@@ -76,7 +78,7 @@ namespace TaskbarPlayer
                 if (dragging) return;
                 seeking = true; keySeek.Stop(); keySeek.Start();       // keyboard or screen reader: seek once, when it stops changing
             };
-            main.Children.Add(seekRow);
+            DockPanel.SetDock(seekRow, Dock.Top); main.Children.Add(seekRow);
 
             prev = Ui.Icon(Ui.Previous, S.Previous, 40, 40, delegate { app.Media.Previous(); });
             next = Ui.Icon(Ui.Next, S.Next, 40, 40, delegate { app.Media.Next(); });
@@ -84,8 +86,8 @@ namespace TaskbarPlayer
             toggle.Style = Ui.Style("Main"); toggle.Tag = new CornerRadius(22); toggle.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); toggle.FontSize = 17; toggle.Margin = new Thickness(14, 0, 14, 0);
             var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 8, 0, 4) };
             controls.Children.Add(prev); controls.Children.Add(toggle); controls.Children.Add(next);
-            main.Children.Add(controls);
-            main.Children.Add(players);
+            DockPanel.SetDock(controls, Dock.Top); main.Children.Add(controls);
+            DockPanel.SetDock(players, Dock.Top); main.Children.Add(players);
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Content = lists, Focusable = false, Margin = new Thickness(0, 4, 0, 0) };
             main.Children.Add(scroll);
 
@@ -113,6 +115,7 @@ namespace TaskbarPlayer
             Content = pages;
 
             handle = new WindowInteropHelper(this).EnsureHandle();
+            HwndSource src = HwndSource.FromHwnd(handle); if (src != null) src.AddHook(WndProc);
             int round = 2; Native.DwmSetWindowAttribute(handle, 33, ref round, 4);
             long ex = Native.GetWindowLongPtr(handle, Native.GWL_EXSTYLE).ToInt64();
             Native.SetWindowLongPtr(handle, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TOOLWINDOW));
@@ -121,21 +124,21 @@ namespace TaskbarPlayer
             clock.Tick += delegate { Tick(); };
             Deactivated += delegate { CloseIt(); };
             PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; if (ShowsSettings) ShowPage(false); else CloseIt(); } };
-            // once at once, and once after Windows has really resized the window
-            SizeChanged += delegate { Place(); Dispatcher.BeginInvoke(new Action(Place), DispatcherPriority.Render); };
         }
 
         public void OpenAt(TaskbarState state, bool showSettings)
         {
-            anchor = state;
+            // read once here; an auto-hiding taskbar may later slide onto the neighbour monitor
+            work = Work(state.Taskbar); anchor = state;
             IntPtr front = Native.GetForegroundWindow(); if (front != handle && Native.PidOf(front) != ownPid) previous = front;
-            MaxHeight = double.PositiveInfinity;
+            double scale = state.Scale > 0 ? state.Scale : 1.0; int gap = (int)Math.Round(12 * scale);
+            MaxHeight = work.IsEmpty ? double.PositiveInfinity : Math.Max(1, (work.Height - 2 * gap) / scale);
             ShowPage(showSettings);
             Update();
-            RectI r = state.Placement.Mode == BarMode.Hidden ? Work(state.Taskbar) : state.Placement.Rect;
+            RectI r = state.Placement.Mode == BarMode.Hidden ? work : state.Placement.Rect;
             // onto the right monitor first, so that sizes are measured with its DPI
             Native.SetWindowPos(handle, Native.TOPMOST, r.Left, r.Top - 10, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-            Show(); UpdateLayout(); Place(); Activate(); Native.SetForegroundWindow(handle);
+            UpdateLayout(); Show(); UpdateLayout(); Activate(); Native.SetForegroundWindow(handle);
             clock.Start(); openedAt = Environment.TickCount;
         }
 
@@ -172,21 +175,19 @@ namespace TaskbarPlayer
             return mi.rcWork;
         }
 
-        void Place()
+        // intercept every move, resize and DPI change so the panel never lands outside work
+        IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (anchor == null || !IsVisible) return;
-            RectI work = Work(anchor.Taskbar), bar = anchor.Placement.Rect, me;
-            double scale = anchor.Scale; int gap = (int)Math.Round(12 * scale);
-            double max = (work.Height - 2 * gap) / scale;
-            if (MaxHeight != max) { MaxHeight = max; scroll.MaxHeight = Math.Max(80, Math.Min(300, max - 230)); settingsScroll.MaxHeight = Math.Max(80, max - 34); }
-            Native.GetWindowRect(handle, out me);
-            bool hidden = anchor.Placement.Mode == BarMode.Hidden;
-            int x = hidden ? work.Left + gap : bar.Left + bar.Width / 2 - me.Width / 2;
-            x = Math.Max(work.Left + gap, Math.Min(x, work.Right - gap - me.Width));
-            int y = anchor.Placement.OpensUp
-                ? Math.Min(hidden ? work.Bottom : bar.Top, work.Bottom) - gap - me.Height
-                : Math.Max(hidden ? work.Top : bar.Bottom, work.Top) + gap;
-            Native.SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            if (msg == Native.WM_WINDOWPOSCHANGING && anchor != null && !work.IsEmpty)
+            {
+                var wp = (Native.WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(Native.WINDOWPOS));
+                int w = wp.cx, h = wp.cy;
+                if ((wp.flags & Native.SWP_NOSIZE) != 0) { RectI me; Native.GetWindowRect(handle, out me); w = me.Width; h = me.Height; }
+                RectI r = Layout.Panel(work, anchor.Placement.Rect, anchor.Placement.Mode == BarMode.Hidden, anchor.Placement.OpensUp, anchor.Scale, w, h);
+                wp.x = r.Left; wp.y = r.Top; wp.flags &= ~Native.SWP_NOMOVE;
+                Marshal.StructureToPtr(wp, lParam, false);
+            }
+            return IntPtr.Zero;
         }
 
         public async void ShowPage(bool toSettings)

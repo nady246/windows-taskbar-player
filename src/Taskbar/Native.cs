@@ -9,6 +9,7 @@ namespace TaskbarPlayer
         public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
 
         [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RectI rcMonitor; public RectI rcWork; public uint dwFlags; }
+        [StructLayout(LayoutKind.Sequential)] public struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
@@ -44,7 +45,7 @@ namespace TaskbarPlayer
 
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
 
-        public const int GWL_EXSTYLE = -20;
+        public const int GWL_EXSTYLE = -20, WM_WINDOWPOSCHANGING = 0x46;
         public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
         public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_ASYNC = 0x4000, SWP_NOOWNERZORDER = 0x200;
         public static readonly IntPtr TOPMOST = new IntPtr(-1);
