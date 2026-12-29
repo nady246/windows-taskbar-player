@@ -298,6 +298,7 @@ namespace TaskbarPlayer
                 {
                     if (tokens != t) throw new SpotifyException(SpotifyError.NotConnected);     // disconnected meanwhile
                     if (string.IsNullOrEmpty(fresh.Scope)) fresh.Scope = t.Scope;
+                    fresh.Told = t.Told;
                     tokens = fresh; store.Save(Serialize(fresh));
                 }
                 return fresh;

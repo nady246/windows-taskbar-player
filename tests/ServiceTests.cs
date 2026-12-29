@@ -231,6 +231,13 @@ namespace TaskbarPlayer.Tests
                 T.Ok(await s.SignInAsync("d") && s.ConnectedId == "d", "sign-in says it succeeded");
                 w.NewTokens = null; await s.RefreshAsync(); T.Ok(lost == 2, "a new connection that breaks is told");
 
+                // new keys arrive but Spotify still refuses: also told once
+                kept = new Store(); w = new Web { QueueStatus = HttpStatusCode.Unauthorized, NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}" };
+                s = New(w, kept); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync(); s.Told(); await s.RefreshAsync();
+                s = New(w, kept); s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync(); T.Ok(lost == 1 && s.NeedsRepair, "refused with fresh keys: not told again after a restart");
+
                 // a click on a song while the approval is open doesn't turn it into a failure
                 var few = new Store(); few.Json = few.Json.Replace("user-modify-playback-state", "x");
                 w = new Web { NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}" }; s = New(w, few);
