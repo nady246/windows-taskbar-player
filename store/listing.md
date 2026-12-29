@@ -8,14 +8,14 @@ A free, compact media player beside the Start button on the Windows 11 taskbar. 
 
 ### Description
 
-TASKBAR PLAYER places a small, fixed media bar beside the Start button on the Windows 11 taskbar. It displays the title, artist, and artwork of whatever is currently playing from any app that reports to Windows, such as Spotify or a web browser.
+TASKBAR PLAYER places a small, fixed media bar beside the Start button on the Windows 11 taskbar. It displays the title, artist, and artwork of whatever is currently playing from any app that reports to Windows, such as Spotify or a web browser. The optional Spotify queue and Liked Songs button need Spotify Premium and a short one-time setup; everything else works without them.
 
 • Shows artwork, title, artist, play/pause, and next controls directly beside the Start button.
 • Moves along with the Start button as apps open, and resizes automatically for taskbar height and DPI.
 • Switches between full, compact, and artwork-only modes based on free space; moves near the clock if needed, and hides when there is no room.
 • Hides automatically with the taskbar during auto-hide or full-screen apps, and while the Start menu is open.
 • Click the bar to open an upward panel with artwork, progress, previous/play/pause/next, recently played tracks, and settings.
-• Optional Spotify integration: connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add tracks to Liked Songs with the + button.
+• Optional Spotify integration: a short guide helps you connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add tracks to Liked Songs with the + button.
 • Without Spotify, the panel shows recently played tracks.
 • Runs as a transparent window above the taskbar without modifying or injecting code into Explorer.
 • Hover over the bar and click X to close the app.
@@ -25,13 +25,13 @@ Note: Vertical taskbars and Windows 10 are not supported.
 
 TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliated with Spotify or Microsoft.
 
-### What's New (1.0.1)
+### What's New (1.1)
 
-• With two or more screens, the panel now always stays on the screen you opened it from. It could run onto the screen below.
-• On a low screen, the queue scrolls inside the panel.
-• Pressing Alt+F4 on the panel no longer stops it from opening again.
-• The Spotify queue stays visible when checking Liked Songs fails, and refreshes correctly when the song changes quickly.
-• Clicking a later copy of the playing song in the queue now goes to it.
+• Connecting Spotify is now a short guide with 3 steps. It copies what you need to paste and continues by itself. Spotify Premium is required.
+• If the Spotify connection expires or breaks, the player tells you and guides you to connect again.
+• The first run is simpler: one question, and the player is ready. You can switch between English and Hebrew on the first screen.
+• The logo of the app that is playing now appears by the cover, with a disc around it that turns while music plays, stops when it is paused, and flips when the song changes.
+• New installs show the player on every screen. You can change this in the settings.
 
 ### Product Features
 
@@ -59,14 +59,14 @@ TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliat
 
 ### תיאור
 
-TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור Start בשורת המשימות של Windows 11. הסרגל מראה את שם השיר, האמן והעטיפה של כל מדיה המתנגנת דרך נגן שמדווח ל-Windows, כמו Spotify או דפדפן אינטרנט.
+TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור Start בשורת המשימות של Windows 11. הסרגל מראה את שם השיר, האמן והעטיפה של כל מדיה המתנגנת דרך נגן שמדווח ל-Windows, כמו Spotify או דפדפן אינטרנט. התור וכפתור "שירים שאהבתי" של Spotify הם אפשרות נוספת שדורשת Spotify Premium והגדרה קצרה חד-פעמית. כל השאר עובד בלעדיהם.
 
 • מציג עטיפה, שם, אמן, השהיה/הפעלה והבא ישירות לצד כפתור Start.
 • זז יחד עם כפתור Start כשנפתחות אפליקציות, ומתאים את גודלו לגובה השורה ול-DPI.
 • עובר בין שלושה מצבים לפי המקום הפנוי: מלא, קומפקטי או עטיפה בלבד. כשאין מקום ליד Start עובר לרווח הפנוי ליד השעון, וכשאין מקום בכלל מוסתר.
 • מוסתר יחד עם שורת המשימות במצב הסתרה אוטומטית או מסך מלא, וגם כשתפריט Start פתוח.
 • לחיצה על הסרגל פותחת חלונית עם עטיפה, התקדמות, הקודם/השהיה/הבא, מה שהתנגן קודם והגדרות.
-• חיבור אופציונלי ל-Spotify: שימוש ב-Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium) מאפשר להציג את התור, לעבור לשיר מתוכו ולהוסיף שירים ל״שירים שאהבתי״ עם כפתור +.
+• חיבור אופציונלי ל-Spotify: מדריך קצר עוזר להתחבר עם Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium), כדי להציג את התור, לעבור לשיר מתוכו ולהוסיף שירים ל״שירים שאהבתי״ עם כפתור +.
 • ללא חיבור ל-Spotify, החלונית מציגה את רשימת הפריטים שהתנגנו קודם.
 • פועל כחלון שקוף מעל שורת המשימות בלי לגעת ב-Explorer ובלי להזריק קוד.
 • מעבר עם העכבר מציג כפתור X לסגירת האפליקציה.
@@ -76,13 +76,13 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 
 TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת על ידי Spotify או Microsoft, אינה מאושרת על ידן ואינה קשורה אליהן.
 
-### מה חדש (1.0.1)
+### מה חדש (1.1)
 
-• כשמחוברים שני מסכים או יותר, החלונית נשארת תמיד במסך שממנו נפתחה. קודם היא יכלה לגלוש למסך שמתחת.
-• במסך נמוך, התור נגלל בתוך החלונית.
-• לחיצה על Alt+F4 בחלונית כבר לא מונעת ממנה להיפתח שוב.
-• התור של Spotify נשאר מוצג גם כשבדיקת "שירים שאהבתי" נכשלת, ומתעדכן נכון כשהשיר מתחלף מהר.
-• לחיצה בתור על עותק נוסף של השיר שמתנגן עוברת אליו.
+• חיבור Spotify הוא עכשיו מדריך קצר של 3 צעדים. הוא מעתיק בשבילכם את מה שצריך להדביק וממשיך לבד. נדרש Spotify Premium.
+• אם החיבור ל-Spotify פג או נותק, הנגן אומר לכם ומדריך אתכם לחבר שוב.
+• ההפעלה הראשונה פשוטה יותר: שאלה אחת, והנגן מוכן. אפשר לעבור בין אנגלית לעברית כבר במסך הראשון.
+• הלוגו של האפליקציה שמנגנת מופיע ליד העטיפה, ומסביבו דיסק שמסתובב כשיש מוזיקה, נעצר בהשהיה ומתהפך כשהשיר מתחלף.
+• בהתקנה חדשה הנגן מופיע בכל המסכים. אפשר לשנות את זה בהגדרות.
 
 ### תכונות המוצר
 
@@ -108,4 +108,4 @@ TASKBAR PLAYER is a classic WPF desktop app (.NET Framework 4.8) packaged as MSI
 
 ## Notes for Certification Testers (English, as entered)
 
-No account is needed to test this app. Use Windows 11 with a horizontal taskbar. 1) Start the app: a small bar appears on the taskbar beside the Start button (on its left when the taskbar is centered; if there is no room there, next to the notification area). A settings panel opens on the first run. 2) Play any video or music in a browser or media player: the bar shows its title, artist and artwork, with pause and next. 3) Click the title to open the panel; right-click the bar, or start the app again, to open the settings. 4) To exit, hover over the bar and click X, or use Close the player in the settings. The bar is hidden while a full-screen app or the Start menu is open. 5) Spotify is optional: it needs the user's own Spotify developer Client ID and Spotify Premium, and only adds the queue and Liked Songs. Start with Windows is off until the user turns it on.
+No account is needed to test this app. Use Windows 11 with a horizontal taskbar. 1) Start the app: a small bar appears on the taskbar beside the Start button (on its left when the taskbar is centered; if there is no room there, next to the notification area). On the first run a small window asks whether to start with Windows; either answer is fine. 2) Play any video or music in a browser or media player: the bar shows its title, artist and artwork, with pause and next. 3) Click the title to open the panel; right-click the bar, or start the app again, to open the settings. 4) To exit, hover over the bar and click X, or use Close the player in the settings. The bar is hidden while a full-screen app or the Start menu is open. 5) Spotify is optional: it needs the user's own Spotify developer Client ID and Spotify Premium, and only adds the queue and Liked Songs. Its setup guide reads the clipboard only while it is open, to notice the copied Client ID. Start with Windows is off until the user turns it on.
