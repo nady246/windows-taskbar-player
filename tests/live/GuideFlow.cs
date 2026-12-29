@@ -129,6 +129,8 @@ static class GuideFlow
             Ok(!S.He && gw.IsVisible && gw.Page == GuidePage.Welcome && gw.FlowDirection == FlowDirection.LeftToRight && AllText(gw).Contains(S.WelcomeTitle) && FindAnyBtn(gw, S.OtherLanguage) != null && FindAnyBtn(gw, S.Close) != null && !welcomeDone && !fly().IsVisible, "welcome: language switch to English keeps state and callback");
             FindAnyBtn(gw, S.OtherLanguage).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(100);
             Ok(S.He && gw.FlowDirection == FlowDirection.RightToLeft && AllText(gw).Contains(S.WelcomeTitle), "welcome: language switch back to Hebrew");
+            app.SwitchLanguage(); await Task.Delay(100); Ok(!S.He && guide() == gw && gw.IsVisible && gw.Page == GuidePage.Welcome && !welcomeDone && AllText(gw).Contains(S.WelcomeTitle), "welcome: language changed in the settings keeps the window");
+            app.SwitchLanguage(); await Task.Delay(100); fly().CloseIt();
             gw.Close(); Ok(welcomeDone && guide() == null, "welcome: callback still fires on close");
 
             app.ConnectSpotify(at); var g = guide(); await Task.Delay(150); Ok(g.IsVisible && g.Page == GuidePage.Start, "opens on the first page"); inside("first page");
@@ -228,6 +230,10 @@ static class GuideFlow
             app.ConnectSpotify(at, true); var gNew = guide();
             Ok(gNew != null && gNew != gOld && gNew.Page == GuidePage.Start && !gOld.IsVisible, "startOver closes open guide and opens a fresh one");
             Ok(await Until(delegate { return !app.Spotify.Connecting; }), "startOver cancelled previous sign-in"); gNew.Close();
+            // the language changes in the panel's settings while the approval is open
+            app.Spotify.Disconnect(); app.Settings.SpotifyClientId = Good; app.ConnectSpotify(at); g = guide(); await Until(delegate { return app.Spotify.Connecting; });
+            app.SwitchLanguage(); await Task.Delay(100); Ok(guide() == g && g.IsVisible && g.Page == GuidePage.Approve && app.Spotify.Connecting && !S.He, "language in settings: same window, page and sign-in"); app.SwitchLanguage(); fly().CloseIt();
+            g.Close(); await Until(delegate { return !app.Spotify.Connecting; });
             // closing half way
             app.Spotify.Disconnect(); app.ConnectSpotify(at); await Until(delegate { return app.Spotify.Connecting; }); guide().Close(); Ok(await Until(delegate { return !app.Spotify.Connecting; }) && guide() == null, "closing half way cancels");
             app.Settings.SpotifyClientId = Secret; app.ConnectSpotify(at); Ok(await Until(delegate { return guide().Page == GuidePage.Start; }) && app.Settings.SpotifyClientId == null && AllText(guide()).Contains(S.AppGone), "a saved number Spotify no longer knows: starts over with AppGone"); guide().Close();
@@ -258,6 +264,12 @@ static class GuideFlow
             Ok(await Until(delegate { return gDel.Page == GuidePage.Start; }) && app.Settings.SpotifyClientId == null && AllText(gDel).Contains(S.AppGone), "renew: deleted app goes to Start with AppGone message");
             gDel.Close();
 
+            // The app the keys belong to is gone: the keys go too, so nothing is told again
+            store.J = "{\"clientId\":\"" + Secret + "\",\"access\":\"a\",\"refresh\":\"r\",\"scope\":\"user-modify-playback-state\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(1).Ticks + "\"}";
+            Set(app, "Spotify", new SpotifyService(new SpotifyClient(store, web, delegate { return DateTime.UtcNow; }))); app.Settings.SpotifyClientId = Secret;
+            Ok(app.Spotify.IsConnected, "gone: keys are there at first"); app.ConnectSpotify(at);
+            Ok(await Until(delegate { return guide().Page == GuidePage.Start; }) && !app.Spotify.IsConnected && store.J == null, "gone: its keys are deleted"); guide().Close();
+
             // Existing app flow
             app.Spotify.Disconnect(); app.Settings.SpotifyClientId = null; opened.Clear();
             app.ConnectSpotify(at); g = guide(); await Task.Delay(100);
@@ -286,6 +298,19 @@ static class GuideFlow
             Ok(opened.Count == oOpen + 1 && opened[oOpen] == "https://developer.spotify.com/dashboard/" + Good, "extra: Open Spotify opens replaced ID page");
             FindBtn(g, S.Finish).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(100);
             Ok(guide() == null, "extra: Finish closes guide");
+
+            // Closed before the approval: the replaced app is still remembered, and a new start leaves an old "all set" page
+            app.Media.GetType().GetProperty("Current").SetValue(app.Media, null, null);
+            app.Spotify.Disconnect(); app.Settings.SpotifyClientId = Good; opened.Clear();
+            app.ConnectSpotify(at, true); g = guide(); await Task.Delay(100);
+            FindBtn(g, S.HaveApp).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(100);
+            oRep = opened.Count; await Copy("x"); await Task.Delay(80); await Copy(Good2); await Until(delegate { return opened.Count == oRep + 1; });
+            g.Close(); await Until(delegate { return !app.Spotify.Connecting; }); oRep = opened.Count;
+            app.ConnectSpotify(at); g = guide(); await Until(delegate { return opened.Count == oRep + 1; }); await Answer("code=real");
+            Ok(await Until(delegate { return g.Page == GuidePage.Extra; }) && app.Settings.SpotifyPreviousId == null, "extra: remembered after closing half way"); g.Close();
+            app.Spotify.Disconnect(); oRep = opened.Count; app.ConnectSpotify(at); g = guide(); await Until(delegate { return opened.Count == oRep + 1; }); await Answer("code=real");
+            await Until(delegate { return g.Page == GuidePage.Done; }); app.Spotify.Disconnect(); app.ConnectSpotify(at);
+            Ok(guide() != g && await Until(delegate { return guide().Page == GuidePage.Approve; }), "done page left open: connecting again starts over"); guide().Close(); await Until(delegate { return !app.Spotify.Connecting; });
 
             // Extra not shown when old ID is gone
             app.Media.GetType().GetProperty("Current").SetValue(app.Media, null, null);

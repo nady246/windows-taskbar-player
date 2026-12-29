@@ -310,7 +310,7 @@ namespace TaskbarPlayer
                     lists.Children.Add(Wide(S.Reconnect, delegate { app.ConnectSpotify(anchor); }));
                 if (sp.Connecting) { lists.Children.Add(Para(S.Connecting)); lists.Children.Add(Wide(S.Cancel, delegate { sp.CancelConnect(); })); }
                 if (sp.JumpingTo != null) lists.Children.Add(Para(S.Jumping));
-                bool hidePrompt = !sp.IsConnected && !sp.NeedsRepair && app.Settings.SpotifyLater;
+                bool hidePrompt = !sp.IsConnected && app.Settings.SpotifyLater;
                 if (!hidePrompt)
                 {
                     lists.Children.Add(Heading(S.UpNext));

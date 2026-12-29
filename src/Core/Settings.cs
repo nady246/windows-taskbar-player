@@ -14,6 +14,7 @@ namespace TaskbarPlayer
         public bool? SpinDisc { get; set; }            // null follows the animation setting in Windows
         public string Language { get; set; }            // "en" on a new install, "he", or null to follow Windows
         public string SpotifyClientId { get; set; }
+        public string SpotifyPreviousId { get; set; }   // the app being replaced, until the new one is connected
 
         public static string FolderForTests;
         public static string Folder

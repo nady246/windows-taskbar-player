@@ -34,6 +34,14 @@ namespace TaskbarPlayer
         void RaiseLost() { var c = ConnectionLost; if (c != null) c(); }
         static bool IsLost(SpotifyException e) { return e != null && (e.Error == SpotifyError.AuthExpired || e.Error == SpotifyError.BadClientId); }
 
+        /// <summary>Marks the connection as broken. True when the user should hear about it now.</summary>
+        bool Broke() { bool first = !NeedsRepair && !client.Told; NeedsRepair = true; return first; }
+        void Works() { NeedsRepair = false; client.Told = false; }
+
+        /// <summary>The user has seen that the connection is broken.</summary>
+        public void Told() { client.Told = true; }
+        public string ConnectedId { get { return client.ClientId; } }
+
         /// <summary>True only when Spotify confirmed that this exact track is in Liked Songs.</summary>
         public bool IsSaved(NowPlaying n) { return saved && Matches(n) && current.Uri == savedUri; }
 
@@ -83,17 +91,18 @@ namespace TaskbarPlayer
                     string uri = current.Uri;
                     bool now;
                     try { now = await client.IsSavedAsync(uri, CancellationToken.None); }
-                    catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected) throw; return; }     // the queue is good without the check mark
+                    catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected) throw; if (g == generation) Works(); return; }     // the queue is good without the check mark
                     if (g != generation) return;
                     saved = now; savedUri = uri; savedAt = Environment.TickCount;
                 }
+                Works();
             }
             catch (SpotifyException e)
             {
                 if (g == generation)
                 {
                     Error = e;
-                    if (connected && IsLost(e) && !NeedsRepair) { NeedsRepair = true; notify = true; }
+                    if (connected && IsLost(e)) notify = Broke();
                 }
             }
             catch (Exception e) { Log.Write("spotify", e); if (g == generation) Error = new SpotifyException { Error = SpotifyError.Unknown }; }
@@ -122,7 +131,7 @@ namespace TaskbarPlayer
                 if (g == generation)
                 {
                     Notice = e;
-                    if (connected && IsLost(e) && !NeedsRepair) { NeedsRepair = true; notify = true; }
+                    if (connected && IsLost(e)) notify = Broke();
                 }
             }
             catch (Exception e) { Log.Write("spotify like", e); Notice = new SpotifyException { Error = SpotifyError.Unknown }; }
@@ -175,8 +184,7 @@ namespace TaskbarPlayer
             if (g == generation)
             {
                 Notice = failed;
-                bool notify = connected && IsLost(failed) && !NeedsRepair;
-                if (notify) NeedsRepair = true;
+                bool notify = connected && IsLost(failed) && Broke();
                 Raise();
                 if (notify) RaiseLost();
             }
@@ -211,24 +219,25 @@ namespace TaskbarPlayer
 
         public Task<bool> CheckClientAsync(string id, CancellationToken ct) { return client.CheckClientAsync(id, ct); }
 
-        public async Task SignInAsync(string clientId)
+        /// <summary>True when the user approved and the connection was made.</summary>
+        public async Task<bool> SignInAsync(string clientId)
         {
-            if (Connecting) return;
+            if (Connecting) return false;
             connecting = new CancellationTokenSource(); Error = null; Notice = null; AuthorizeUrl = null; Raise();
             bool ok = false;
             try { await client.ConnectAsync(clientId, delegate(string u) { AuthorizeUrl = u; App.OpenUrl(u); }, connecting.Token); ok = true; }
             catch (SpotifyException e) { ConnectFailed(e); }
             catch (Exception e) { Log.Write("spotify connect", e); ConnectFailed(new SpotifyException(SpotifyError.Unknown)); }
             finally { AuthorizeUrl = null; connecting.Dispose(); connecting = null; }
-            if (ok) NeedsRepair = false;
+            if (ok) { NeedsRepair = false; Notice = null; }
             Raise();
+            return ok;
         }
 
         public async Task ConnectAsync(string clientId)
         {
             if (Connecting) return;
-            await SignInAsync(clientId);
-            if (IsConnected && Error == null && Notice == null) await RefreshAsync();
+            if (await SignInAsync(clientId)) await RefreshAsync();
         }
 
         /// <summary>A failed second approval must not hide a queue that still works.</summary>

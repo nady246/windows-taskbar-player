@@ -133,6 +133,7 @@ namespace TaskbarPlayer
         {
             foreach (BarWindow b in bars.Values) if (b.IsVisible) b.Update();
             if (flyout.IsVisible) flyout.Update();
+            if (guide != null && guide.Page == GuidePage.Renew && !Spotify.NeedsRepair) guide.Close();       // it works again by itself
         }
 
         /// <summary>One player per taskbar that should have one; removes those whose taskbar is gone.</summary>
@@ -171,6 +172,7 @@ namespace TaskbarPlayer
 
         void OnConnectionLost()
         {
+            if (Settings.SpotifyLater) { Settings.SpotifyLater = false; Settings.Save(); }      // "Not now" was about the first connection
             pendingRenew = true;
             TryOpenRenew();
         }
@@ -186,6 +188,7 @@ namespace TaskbarPlayer
             guide = g;
             g.Closed += delegate { if (guide == g) guide = null; };
             g.OpenRenew(target);
+            Spotify.Told();
         }
 
         void ToggleLanguage()
@@ -199,8 +202,7 @@ namespace TaskbarPlayer
 
         public void SwitchLanguage()
         {
-            if (guide != null) guide.Close();
-            ToggleLanguage();
+            SwitchGuideLanguage();
             ShowPanel();
         }
 
@@ -245,7 +247,7 @@ namespace TaskbarPlayer
             pendingRenew = false;
             if (guide != null)
             {
-                if (!guide.IsWelcome && guide.Page != GuidePage.Extra && !startOver)
+                if (!guide.IsWelcome && guide.Page != GuidePage.Extra && guide.Page != GuidePage.Done && !startOver)
                 {
                     if (guide.WindowState == WindowState.Minimized) guide.WindowState = WindowState.Normal;
                     guide.Activate(); Native.SetForegroundWindow(guide.Handle);
@@ -260,7 +262,7 @@ namespace TaskbarPlayer
             var g = new GuideWindow(this);
             guide = g;
             g.Closed += delegate { if (guide == g) guide = null; };
-            g.OpenSpotify(target, saved, existing);
+            g.OpenSpotify(target, saved, SpotifyClient.ClientIdIn(Settings.SpotifyPreviousId) ?? existing);
         }
 
         public void OpenExtra(TaskbarState from)

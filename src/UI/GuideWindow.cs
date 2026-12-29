@@ -48,7 +48,7 @@ namespace TaskbarPlayer
         bool checking, showPasteBox, approveChecking, retrySavedCheck, startedConnect, appGone;
         TextBox pasteBox;
         CancellationTokenSource checkCts;
-        Task lastConnect;
+        Task<bool> lastConnect;
         int connectGen, pulseStep;
 
         public IntPtr Handle { get { return handle; } }
@@ -158,7 +158,7 @@ namespace TaskbarPlayer
         public void OpenRenew(TaskbarState state)
         {
             welcomeLive = false; onWelcomeDone = null; appGone = false;
-            previousClientId = SpotifyClient.ClientIdIn(app.Settings.SpotifyClientId); replacedClientId = null;
+            previousClientId = SpotifyClient.ClientIdIn(app.Settings.SpotifyPreviousId) ?? SpotifyClient.ClientIdIn(app.Settings.SpotifyClientId); replacedClientId = null;
             ShowPage(GuidePage.Renew);
             OpenAt(state, false);
         }
@@ -734,9 +734,13 @@ namespace TaskbarPlayer
 
             lastWrongHash = null; statusMsg = null; retryCheckId = null;
             activeClientId = id;
+            string old = SpotifyClient.ClientIdIn(app.Settings.SpotifyClientId), before = SpotifyClient.ClientIdIn(app.Settings.SpotifyPreviousId);
+            if (old != null && !Same(old, id) && (before == null || Same(before, id))) app.Settings.SpotifyPreviousId = previousClientId = old;
             app.Settings.SpotifyClientId = id; app.Settings.Save();
             await StartConnectAsync(id);
         }
+
+        static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
         async Task CheckSavedAndConnectAsync(string savedId)
         {
@@ -767,7 +771,8 @@ namespace TaskbarPlayer
             }
             if (!valid)
             {
-                activeClientId = null; previousClientId = null;
+                activeClientId = null; previousClientId = SpotifyClient.ClientIdIn(app.Settings.SpotifyPreviousId);
+                if (Same(app.Spotify.ConnectedId, savedId)) app.Spotify.Disconnect();       // its keys can never work again
                 app.Settings.SpotifyClientId = null; app.Settings.Save();
                 appGone = true;
                 ShowPage(GuidePage.Start);
@@ -792,19 +797,17 @@ namespace TaskbarPlayer
                 if (closed || gen != connectGen) return;
             }
 
-            bool wasConnected = app.Spotify.IsConnected;
             startedConnect = true;
             lastConnect = app.Spotify.SignInAsync(id);
-            await lastConnect;
+            bool ok = await lastConnect;
             if (closed || gen != connectGen) return;
             startedConnect = false;
 
-            bool ok = wasConnected ? (app.Spotify.IsConnected && app.Spotify.Notice == null) : app.Spotify.IsConnected;
             if (ok)
             {
                 SetListening(false);
                 if (pasteBox != null) { pasteBox.Clear(); pasteBox = null; }
-                if (app.Settings.SpotifyLater) { app.Settings.SpotifyLater = false; app.Settings.Save(); }
+                if (app.Settings.SpotifyLater || app.Settings.SpotifyPreviousId != null) { app.Settings.SpotifyLater = false; app.Settings.SpotifyPreviousId = null; app.Settings.Save(); }
                 string oldId = previousClientId;
                 bool extra = false;
                 if (!string.IsNullOrEmpty(oldId) && !string.Equals(oldId, id, StringComparison.OrdinalIgnoreCase))

@@ -37,7 +37,7 @@ namespace TaskbarPlayer
         public const int Port = 43821;
         public const string RedirectUri = "http://127.0.0.1:43821/callback";
 
-        sealed class Tokens { public string ClientId, Access, Refresh, Scope; public DateTime Expires; }
+        sealed class Tokens { public string ClientId, Access, Refresh, Scope; public DateTime Expires; public bool Told; }
         sealed class Reply { public int Status; public string Body; public int RetryAfter; }
 
         readonly ITokenStore store; readonly HttpClient http; readonly Func<DateTime> now;
@@ -57,6 +57,16 @@ namespace TaskbarPlayer
 
         /// <summary>False for a connection made before the app could change the song: the user has to approve once more.</summary>
         public bool CanControl { get { Tokens t = tokens; return t != null && (" " + t.Scope + " ").Contains(" " + Control + " "); } }
+
+        /// <summary>The app this connection was made with.</summary>
+        public string ClientId { get { Tokens t = tokens; return t == null ? null : t.ClientId; } }
+
+        /// <summary>The user already heard that this connection is broken. Kept with the keys, so a restart doesn't repeat it.</summary>
+        public bool Told
+        {
+            get { Tokens t = tokens; return t != null && t.Told; }
+            set { lock (gate) { if (tokens == null || tokens.Told == value) return; tokens.Told = value; store.Save(Serialize(tokens)); } }
+        }
 
         public void Disconnect() { lock (gate) { tokens = null; store.Clear(); } }
 
@@ -416,14 +426,14 @@ namespace TaskbarPlayer
 
         static string Serialize(Tokens t)
         {
-            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "clientId", t.ClientId }, { "access", t.Access }, { "refresh", t.Refresh }, { "scope", t.Scope },
+            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "clientId", t.ClientId }, { "access", t.Access }, { "refresh", t.Refresh }, { "scope", t.Scope }, { "told", t.Told ? "1" : "" },
                 { "expiresUtc", t.Expires.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) } });
         }
 
         static Tokens Parse(string json)
         {
             var o = Json(json) as IDictionary<string, object>; long ticks;
-            var t = new Tokens { ClientId = Str(o, "clientId"), Access = Str(o, "access"), Refresh = Str(o, "refresh"), Scope = Str(o, "scope") };
+            var t = new Tokens { ClientId = Str(o, "clientId"), Access = Str(o, "access"), Refresh = Str(o, "refresh"), Scope = Str(o, "scope"), Told = Str(o, "told") == "1" };
             if (string.IsNullOrEmpty(t.ClientId) || string.IsNullOrEmpty(t.Refresh)) return null;
             if (!long.TryParse(Str(o, "expiresUtc"), out ticks) || ticks < 0 || ticks > DateTime.MaxValue.Ticks) ticks = 0;
             t.Expires = new DateTime(ticks, DateTimeKind.Utc);

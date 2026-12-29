@@ -212,6 +212,30 @@ namespace TaskbarPlayer.Tests
 
                 s.Disconnect();
                 T.Ok(lost == 0 && !s.NeedsRepair, "Disconnect: no ConnectionLost");
+
+                // a passing fault: works again by itself
+                w = new Web { QueueStatus = HttpStatusCode.Unauthorized, NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}" };
+                s = New(w, new Store()); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync(); T.Ok(lost == 1 && s.NeedsRepair && s.IsConnected, "401 twice: connection marked as broken");
+                w.QueueStatus = HttpStatusCode.OK; await s.RefreshAsync();
+                T.Ok(!s.NeedsRepair && s.Error == null && s.Queue != null, "passing fault: the next good answer clears NeedsRepair");
+                w.QueueStatus = HttpStatusCode.Unauthorized; await s.RefreshAsync(); T.Ok(lost == 2, "a new break after that is told again");
+
+                // deleted app: told once, also after a restart
+                var kept = ExpiredStore(); w = new Web { TokenError = "invalid_client" };
+                s = New(w, kept); lost = 0; s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync(); s.Told();
+                s = New(w, kept); s.ConnectionLost += delegate { lost++; };
+                await s.RefreshAsync(); T.Ok(lost == 1 && s.NeedsRepair, "deleted app: not told again after a restart, still marked as broken");
+                App.Opener = Approve; w.NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":10}";
+                T.Ok(await s.SignInAsync("d") && s.ConnectedId == "d", "sign-in says it succeeded");
+                w.NewTokens = null; await s.RefreshAsync(); T.Ok(lost == 2, "a new connection that breaks is told");
+
+                // a click on a song while the approval is open doesn't turn it into a failure
+                var few = new Store(); few.Json = few.Json.Replace("user-modify-playback-state", "x");
+                w = new Web { NewTokens = "{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}" }; s = New(w, few);
+                App.Opener = delegate(string url) { var j = s.JumpAsync(Pick("9"), 0); Approve(url); };
+                T.Ok(await s.SignInAsync("c") && s.Notice == null, "approval succeeds although a click was refused meanwhile");
             }
             finally { App.Opener = oldOpener; }
         }
