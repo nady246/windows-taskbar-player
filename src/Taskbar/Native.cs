@@ -114,6 +114,7 @@ namespace TaskbarPlayer
             {
                 BitmapSource bmp = ShellIcon("shell:AppsFolder\\" + id, 64);
                 if (bmp != null) return bmp;
+                if (MediaService.BrowserOf(id) != null) return ShellIcon("shell:AppsFolder\\" + MediaService.BrowserOf(id), 64);
                 if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
                     string exe = File.Exists(id) ? id : RunningExePath(Path.GetFileNameWithoutExtension(id));

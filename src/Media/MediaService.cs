@@ -241,12 +241,22 @@ namespace TaskbarPlayer
             var c = Changed; if (c != null) c();
         }
 
+        /// <summary>A second browser profile reports "Chrome.UserData.Profile1": the browser itself is "Chrome". null for any other app.</summary>
+        public static string BrowserOf(string id)
+        {
+            if (id == null) return null;
+            foreach (string b in new[] { "Chrome", "MSEdge", "Brave", "Vivaldi", "Chromium" })
+                if (id.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase) && !id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return b;
+            return null;
+        }
+
         string NameOf(string id)
         {
             string name;
             if (id == null) return "";
             if (names.TryGetValue(id, out name)) return name;
             name = Native.AppName(id);
+            if (string.IsNullOrEmpty(name) && BrowserOf(id) != null) name = Native.AppName(BrowserOf(id));
             if (string.IsNullOrEmpty(name))
             {
                 name = id;

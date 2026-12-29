@@ -238,6 +238,8 @@ namespace TaskbarPlayer.Tests
                 s = New(w, kept); s.ConnectionLost += delegate { lost++; };
                 await s.RefreshAsync(); T.Ok(lost == 1 && s.NeedsRepair, "refused with fresh keys: not told again after a restart");
 
+                T.Ok(MediaService.BrowserOf("Chrome.UserData.Profile1") == "Chrome" && MediaService.BrowserOf("Chrome") == null && MediaService.BrowserOf("chrome.exe") == null && MediaService.BrowserOf("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") == null && MediaService.BrowserOf(null) == null, "a second browser profile is still that browser");
+
                 // the colour of a cover
                 Func<int, byte[], byte[], byte[]> pix = delegate(int count, byte[] rgbA, byte[] rgbB) { var pxs = new byte[400]; for (int k = 0; k < 100; k++) { var use = k < count ? rgbA : rgbB; pxs[k * 4] = use[2]; pxs[k * 4 + 1] = use[1]; pxs[k * 4 + 2] = use[0]; pxs[k * 4 + 3] = 255; } return pxs; };
                 var red = System.Windows.Media.Color.FromRgb(200, 30, 30);

@@ -35,8 +35,8 @@ namespace TaskbarPlayer
         bool spotify, playing, animating, hooked, flipping;
         string track;
         Color? tint, shown, target;                  // of the cover now, on the disc, and where a flip is heading
-        readonly DispatcherTimer late = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
-        int flippedAt;
+        readonly DispatcherTimer late = new DispatcherTimer();
+        int flippedAt, flipNo;
 
         public AppBadge()
         {
@@ -87,7 +87,7 @@ namespace TaskbarPlayer
             if (!changed && !recolor) return;
             if (flipping) { if (flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
             else if (recolor && tint != null) StartFlip();
-            else if (changed || !late.IsEnabled) { late.Stop(); late.Start(); }                       // the cover often arrives after the name
+            else if (changed || !late.IsEnabled) { late.Stop(); late.Interval = TimeSpan.FromMilliseconds(tint == null ? 2000 : 900); late.Start(); }     // the cover often arrives after the name
         }
 
         void OnLate(object sender, EventArgs e)
@@ -131,9 +131,10 @@ namespace TaskbarPlayer
             PaintFlip();
             flip.Angle = delegate { return spin.Angle; };
             disc.Visibility = Visibility.Hidden; flip.Visibility = Visibility.Visible;
+            int no = ++flipNo;                                   // a flip cut short still reports its end, later
             var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             Timeline.SetDesiredFrameRate(anim, 30);
-            anim.Completed += delegate { if (flipping) { EndFlip(); if (!Tint.Same(tint, shown)) StartFlip(); } };
+            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) StartFlip(); } };
             flip.BeginAnimation(FlipLayer.PhaseProperty, anim);
         }
 
