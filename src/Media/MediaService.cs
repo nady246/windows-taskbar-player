@@ -179,12 +179,22 @@ namespace TaskbarPlayer
             if (sameTrack) n.Art = Current.Art;
             if (wantArt || !sameTrack || (n.Art == null && artKey != n.Key))
             {
-                BitmapSource art = await LoadArt(props.Thumbnail);
+                Task<BitmapSource> loading = LoadArt(props.Thumbnail);
+                if (!sameTrack && await Task.WhenAny(loading, Task.Delay(400)) != loading && !dirtyArt) { n.Icon = IconOf(n.AppId); Publish(n); }      // a slow cover doesn't hold back the name
+                BitmapSource art = await loading;
+                if (dirtyArt && await Passed(n)) { dirty = true; return; }      // skipped on: go straight to the song that plays now
                 if (art != null || !sameTrack) n.Art = art;
                 artKey = n.Key;
             }
             n.Icon = IconOf(n.AppId);
             Publish(n);
+        }
+
+        /// <summary>True when the player is already at another song, so this one was only on the way.</summary>
+        async Task<bool> Passed(NowPlaying n)
+        {
+            try { NowPlaying now = Read(session, n.AppId, await Within(session.TryGetMediaPropertiesAsync().AsTask(), 3000)); return now != null && now.Key != n.Key; }
+            catch (Exception) { return false; }     // the next look finds out
         }
 
         /// <summary>A chosen player stays until it closes, or until it is quiet and another one starts.</summary>

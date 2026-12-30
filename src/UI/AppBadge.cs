@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace TaskbarPlayer
@@ -36,7 +37,7 @@ namespace TaskbarPlayer
         string track;
         Color? tint, shown, target;                  // of the cover now, on the disc, and where a flip is heading
         readonly DispatcherTimer late = new DispatcherTimer();
-        int flippedAt, flipNo;
+        int flippedAt, flipNo, changedAt = Environment.TickCount - 60000, settle;
 
         public AppBadge()
         {
@@ -85,9 +86,22 @@ namespace TaskbarPlayer
             if (visualChanged) Redraw();
             SyncAnimation();
             if (!changed && !recolor) return;
+            if (changed)                                                     // several songs one after the other: turn over once, for the last
+            {
+                int now = Environment.TickCount;
+                settle = unchecked(now - changedAt) < 1500 ? 700 : 400; changedAt = now;
+            }
             if (flipping) { if (tint != null && flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
-            else if (recolor && tint != null) StartFlip();
+            else if (recolor && tint != null) Settle();
             else if (changed || !late.IsEnabled) Wait();
+        }
+
+        /// <summary>Turns over as soon as the song has stayed for a moment.</summary>
+        void Settle()
+        {
+            int left = settle - unchecked(Environment.TickCount - changedAt);
+            if (left <= 0 || left > settle) { StartFlip(); return; }
+            late.Stop(); late.Interval = TimeSpan.FromMilliseconds(left); late.Start();
         }
 
         /// <summary>The cover often arrives after the name.</summary>
@@ -136,8 +150,8 @@ namespace TaskbarPlayer
             disc.Visibility = Visibility.Hidden; flip.Visibility = Visibility.Visible;
             int no = ++flipNo;                                   // a flip cut short still reports its end, later
             var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            Timeline.SetDesiredFrameRate(anim, 30);
-            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) { if (tint == null) Wait(); else StartFlip(); } } };
+            Timeline.SetDesiredFrameRate(anim, Frames);
+            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) { if (tint == null) Wait(); else Settle(); } } };
             flip.BeginAnimation(FlipLayer.PhaseProperty, anim);
         }
 
@@ -148,12 +162,14 @@ namespace TaskbarPlayer
             flip.Visibility = Visibility.Collapsed; disc.Visibility = Visibility.Visible;
         }
 
+        public static int Frames = 60;             // a second; the angle follows the clock, so a late frame never slows the disc
+
         void StartSpin()
         {
             if (animating) return;
             double from = Norm(spin.Angle);
             var anim = new DoubleAnimation(from, from + 360.0, TimeSpan.FromSeconds(6)) { RepeatBehavior = RepeatBehavior.Forever };
-            Timeline.SetDesiredFrameRate(anim, 10);                         // measured: 10 costs 1-2% of one core for two players, 15 up to 7%
+            Timeline.SetDesiredFrameRate(anim, Frames);
             spin.BeginAnimation(RotateTransform.AngleProperty, anim);
             animating = true;
         }
@@ -184,23 +200,34 @@ namespace TaskbarPlayer
             if (SystemParameters.HighContrast) { Color t = SystemColors.WindowTextColor; return new Paint { Ring = t, Arc = t }; }
             bool light = (bg.R + bg.G + bg.B) > 384;
             if (tint == null)
-                return new Paint { Ring = A(light ? 165 : 145, ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84))), Arc = light ? A(175, fg) : Color.FromArgb(210, 255, 255, 255) };
+                { Color line = Tint.Fit(ColorOf(LineBrushProperty, Color.FromRgb(84, 84, 84)), light); return new Paint { Ring = line, Arc = Tint.Mix(line, fg, Sheen) }; }
             Color c = Tint.Fit(tint.Value, light);
-            return new Paint { Ring = A(150, c), Arc = A(240, Tint.Mix(c, fg, 0.6)) };
+            return new Paint { Ring = c, Arc = Tint.Mix(c, fg, light ? Sheen * 0.7 : Sheen) };
         }
 
-        static Color A(int alpha, Color c) { return Color.FromArgb((byte)alpha, c.R, c.G, c.B); }
+        const double Sheen = 0.55;
+
+        /// <summary>How much of the light band is seen at a height on the disc: 0 its middle, 1 its edge. Two soft bands, so the turning shows.</summary>
+        static double Shine(double y) { y = Math.Abs(y); return y < Mid ? 1 - (1 - MidShine) * y / Mid : y < End ? MidShine * (End - y) / (End - Mid) : 0; }
+        const double Mid = 0.28, MidShine = 0.5, End = 0.7;
+
+        static Brush RingBrush(double outer, Paint p)
+        {
+            if (p.Ring == p.Arc) return BrushOf(p.Ring);
+            var g = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(0, outer) };
+            foreach (double y in new[] { -End, -Mid, 0, Mid, End }) g.GradientStops.Add(new GradientStop(Tint.Mix(p.Ring, p.Arc, Shine(y)), (y + 1) / 2));
+            g.Freeze(); return g;
+        }
 
         void PaintFlip() { flip.Update(outer, inner, PaintOf(shown), PaintOf(target)); }
 
         void Redraw()
         {
             Color bg = ColorOf(BgBrushProperty, Color.FromRgb(36, 36, 36));
-            Color fg2 = ColorOf(Fg2BrushProperty, Color.FromRgb(200, 200, 200));
             bool hc = SystemParameters.HighContrast;
             bool light = !hc && (bg.R + bg.G + bg.B) > 384;
 
-            disc.Drawing = BuildDisc(outer, inner, hc, light, bg, fg2, PaintOf(shown));
+            disc.Drawing = BuildDisc(outer, inner, hc, PaintOf(shown));
             disc.InvalidateVisual();
 
             PaintFlip();
@@ -212,7 +239,7 @@ namespace TaskbarPlayer
             iconLayer.Update(outer, iconSize, spotify, icon, iconBrush);
         }
 
-        static DrawingGroup BuildDisc(double outer, double inner, bool hc, bool light, Color bg, Color fg2, Paint paint)
+        static DrawingGroup BuildDisc(double outer, double inner, bool hc, Paint paint)
         {
             var dg = new DrawingGroup();
             double c = outer * 0.5, rOut = outer * 0.5, rIn = Math.Max(0, inner * 0.5);
@@ -239,25 +266,7 @@ namespace TaskbarPlayer
                 }
                 else
                 {
-                    Brush ringFill = BrushOf(paint.Ring);
-                    dc.DrawEllipse(null, PenOf(ringFill, ringW, false), center, rMid, rMid);
-
-                    Brush grooveBrush = BrushOf(light ? Color.FromArgb(85, fg2.R, fg2.G, fg2.B) : Color.FromArgb(150, bg.R, bg.G, bg.B));
-                    if (ringW >= 3.0)
-                    {
-                        Pen gp = PenOf(grooveBrush, 0.6, false);
-                        dc.DrawEllipse(null, gp, center, rIn + ringW * 0.34, rIn + ringW * 0.34);
-                        dc.DrawEllipse(null, gp, center, rIn + ringW * 0.68, rIn + ringW * 0.68);
-                    }
-                    else if (ringW >= 1.8)
-                    {
-                        dc.DrawEllipse(null, PenOf(grooveBrush, 0.5, false), center, rMid, rMid);
-                    }
-
-                    Brush arcBrush = BrushOf(paint.Arc);
-                    Pen arcPen = PenOf(arcBrush, Math.Max(1.0, Math.Min(2.0, ringW * 0.55)), true);
-                    dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 20, 62));
-                    dc.DrawGeometry(null, arcPen, Arc(c, c, rMid, 200, 56));
+                    dc.DrawEllipse(null, PenOf(RingBrush(outer, paint), ringW, false), center, rMid, rMid);
                 }
             }
             dg.Freeze();
@@ -321,13 +330,10 @@ namespace TaskbarPlayer
             }
 
             /// <summary>The old colour melting into the new one from left to right.</summary>
-            Brush Melt(Color a, Color b)
+            Color Melt(Color a, Color b, double x)
             {
-                if (a == b) return BrushOf(b);
                 const double soft = 0.35; double p = -soft + Phase * (1 + 2 * soft);
-                var g = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(outer, 0) };
-                g.GradientStops.Add(new GradientStop(b, p - soft)); g.GradientStops.Add(new GradientStop(a, p + soft)); g.Freeze();
-                return g;
+                return Tint.Mix(a, b, Math.Max(0, Math.Min(1, (p + soft - x / outer) / (2 * soft))));
             }
 
             /// <summary>Where a point of the disc is seen. Never outside the circle the resting disc fills.</summary>
@@ -339,27 +345,24 @@ namespace TaskbarPlayer
                 return new Point(center + side * Math.Cos(turn) * k, center + r * Math.Sin(a) * k);
             }
 
-            void Trace(StreamGeometryContext g, double r, double from, double sweep, double turn, bool closed)
-            {
-                double c = outer * 0.5; int n = closed ? 48 : 12;
-                g.BeginFigure(Seen(c, r, c, from, turn), closed, closed);
-                for (int i = 1; i <= (closed ? n - 1 : n); i++) g.LineTo(Seen(c, r, c, from + sweep * i / n, turn), true, true);
-            }
-
             protected override void OnRender(DrawingContext dc)
             {
-                double turn = Phase * Math.PI, rOut = outer * 0.5, rIn = inner * 0.5, mid = (rIn + rOut) * 0.5;
-                bool behind = turn > Math.PI / 2;                    // the back carries the marks mirrored, so the disc lands exactly as it rests
-                double spun = Angle != null ? Angle() : 0;
-                var band = new StreamGeometry { FillRule = FillRule.EvenOdd }; using (var g = band.Open()) { Trace(g, rOut, 0, 360, turn, true); Trace(g, rIn, 0, 360, turn, true); }
-                dc.DrawGeometry(Melt(from.Ring, to.Ring), null, band);
-                Pen p = PenOf(Melt(from.Arc, to.Arc), Math.Max(1.0, Math.Min(2.0, (rOut - rIn) * 0.55)), true);
-                foreach (double[] m in new[] { new[] { 20.0, 62.0 }, new[] { 200.0, 56.0 } })
+                double turn = Phase * Math.PI, rOut = outer * 0.5, rIn = inner * 0.5, spun = Angle != null ? Angle() : 0;
+                bool behind = turn > Math.PI / 2;                    // the back carries the light mirrored, so the disc lands exactly as it rests
+                const int parts = 60; const double step = 360.0 / parts;
+                for (int i = 0; i < parts; i++)
                 {
-                    double start = m[0] + spun, sweep = m[1];
-                    if (behind) { start = 180 - start; sweep = -sweep; }
-                    var a = new StreamGeometry(); using (var g = a.Open()) Trace(g, mid, start, sweep, turn, false);
-                    dc.DrawGeometry(null, p, a);
+                    double a = i * step, b = a + step * 1.3, mid = a + step / 2;       // a little over the next part, or the gaps show
+                    double shine = Shine(Math.Sin((behind ? 180 - mid - spun : mid - spun) * Math.PI / 180));
+                    double x = Seen(rOut, (rIn + rOut) / 2, rOut, mid, turn).X;
+                    Color c = Melt(Tint.Mix(from.Ring, from.Arc, shine), Tint.Mix(to.Ring, to.Arc, shine), x);
+                    var g = new StreamGeometry();
+                    using (var t = g.Open())
+                    {
+                        t.BeginFigure(Seen(rOut, rOut, rOut, a, turn), true, true);
+                        t.LineTo(Seen(rOut, rOut, rOut, b, turn), true, true); t.LineTo(Seen(rOut, rIn, rOut, b, turn), true, true); t.LineTo(Seen(rOut, rIn, rOut, a, turn), true, true);
+                    }
+                    g.Freeze(); dc.DrawGeometry(BrushOf(c), null, g);
                 }
             }
         }
@@ -370,6 +373,21 @@ namespace TaskbarPlayer
             bool spotify;
             ImageSource icon;
             Brush brush;
+            ImageSource measured; double reach = 1;
+
+            /// <summary>How far the picture reaches from its middle, in halves of its width: 1 for a round logo, 1.41 for a full square.</summary>
+            static double Reach(BitmapSource b)
+            {
+                try
+                {
+                    var f = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0); int w = f.PixelWidth, h = f.PixelHeight; if (w < 2 || h < 2 || w > 1024 || h > 1024) return Math.Sqrt(2);
+                    var px = new byte[w * h * 4]; f.CopyPixels(px, w * 4, 0); double far = 0, half = Math.Max(w, h) * 0.5;
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+                        if (px[(y * w + x) * 4 + 3] > 96) { double dx = x + 0.5 - w * 0.5, dy = y + 0.5 - h * 0.5; far = Math.Max(far, dx * dx + dy * dy); }
+                    return far == 0 ? 1 : Math.Max(0.8, Math.Sqrt(far) / half);
+                }
+                catch (Exception) { return Math.Sqrt(2); }
+            }
 
             public void Update(double outer, double iconSize, bool spotify, ImageSource icon, Brush brush)
             {
@@ -392,10 +410,11 @@ namespace TaskbarPlayer
                 }
                 if (icon != null)
                 {
-                    double w = iconSize, h = iconSize;
+                    if (!ReferenceEquals(measured, icon)) { measured = icon; var bits = icon as BitmapSource; reach = bits == null ? Math.Sqrt(2) : Reach(bits); }
+                    double full = iconSize / reach, w = full, h = full;      // every logo fills the same circle, whatever its shape
                     if (icon.Width > 0 && icon.Height > 0 && Math.Abs(icon.Width - icon.Height) > 0.5)
                     {
-                        double k = Math.Min(iconSize / icon.Width, iconSize / icon.Height);
+                        double k = Math.Min(full / icon.Width, full / icon.Height);
                         w = icon.Width * k; h = icon.Height * k;
                     }
                     dc.DrawImage(icon, new Rect(c - w * 0.5, c - h * 0.5, w, h));

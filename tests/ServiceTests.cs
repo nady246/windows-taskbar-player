@@ -4,17 +4,25 @@ namespace TaskbarPlayer.Tests
 {
     static class ServiceTests
     {
-        /// <summary>A pretend Spotify player with a queue. Lag: how many looks show the old state. Broken: "next" does nothing.</summary>
+        /// <summary>A pretend Spotify player with a queue. Lag: how many looks show the old state. LostContext: the playlist starts at another song.</summary>
         sealed class Player : HttpMessageHandler
         {
-            public List<string> Order = new List<string> { "0", "1", "2", "3", "2", "5" }; public int At, Nexts, Lag; public bool Broken; public string Played; public HttpStatusCode NextStatus = HttpStatusCode.NoContent; int seen; public Action OnNext;
+            public List<string> Order = new List<string> { "0", "1", "2", "3", "2", "5" }; public int At, Nexts, Lag, Plays; public string Context = "spotify:playlist:p", Asked; public List<string> Heard = new List<string>(); public bool LostContext, StateDown; public HttpStatusCode ContextStatus = HttpStatusCode.NoContent; public string Played; public HttpStatusCode NextStatus = HttpStatusCode.NoContent; int seen; bool moved; public Action OnNext;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(5); string u = m.RequestUri.AbsoluteUri;
-                if (m.Method == HttpMethod.Post) { Nexts++; if (NextStatus == HttpStatusCode.NoContent && !Broken) At++; seen = 0; if (OnNext != null) OnNext(); return new HttpResponseMessage(NextStatus); }
-                if (m.Method == HttpMethod.Put) { Played = await m.Content.ReadAsStringAsync(); return new HttpResponseMessage(HttpStatusCode.NoContent); }
+                if (m.Method == HttpMethod.Post) { Nexts++; if (NextStatus == HttpStatusCode.NoContent) { At++; Heard.Add(Order[At]); } seen = 0; if (OnNext != null) OnNext(); return new HttpResponseMessage(NextStatus); }
+                if (m.Method == HttpMethod.Put)
+                {
+                    string body = await m.Content.ReadAsStringAsync(); Plays++; if (OnNext != null) OnNext();
+                    if (!body.Contains("context_uri")) { Played = body; return new HttpResponseMessage(HttpStatusCode.NoContent); }
+                    Asked = body; if (ContextStatus != HttpStatusCode.NoContent) return new HttpResponseMessage(ContextStatus);
+                    int to = Order.FindIndex(At + 1, delegate(string x) { return body.Contains("spotify:track:" + x + "\""); }); At = LostContext || to < 0 ? 1 : to; Heard.Add(Order[At]); seen = 0; moved = true;
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                }
+                if (u.EndsWith("/me/player")) return StateDown ? new HttpResponseMessage(HttpStatusCode.BadGateway) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Context == null ? "{\"context\":null}" : "{\"context\":{\"type\":\"" + Context.Split(':')[1] + "\",\"uri\":\"" + Context + "\"}}") };
                 if (u.Contains("/contains")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[false]") };
-                int at = Nexts > 0 && seen++ < Lag ? 0 : At; string q = "";
+                int at = (Nexts > 0 || moved) && seen++ < Lag ? 0 : At; string q = "";
                 for (int i = at + 1; i < Order.Count; i++) q += (q == "" ? "" : ",") + "{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[i] + "\"}";
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"currently_playing\":{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[at] + "\"},\"queue\":[" + q + "]}") };
             }
@@ -38,18 +46,23 @@ namespace TaskbarPlayer.Tests
         static async Task Jumps()
         {
             var p = new Player(); var s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.At == 1 && p.Nexts == 1 && p.Played == null && s.Notice == null, "jump: first in the queue");
-            p = new Player { Lag = 2 }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 3 && p.Played == null, "jump: third in the queue, server lags, not started twice");
-            p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("2"), 3); T.Ok(p.At == 4, "jump: the song is in the queue twice, goes to the one clicked");
-            p = new Player { Broken = true }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Played == "{\"uris\":[\"spotify:track:3\",\"spotify:track:2\",\"spotify:track:5\"]}", "jump: skipping failed, starts the song and what follows it: " + p.Played);
+            p = new Player { Lag = 2 }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 3 && p.Played == null && p.Plays == 1, "jump: third in the queue, server lags, not started twice");
+            p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("5"), 4); T.Ok(string.Join(",", p.Heard) == "5" && p.Nexts == 0, "jump: straight to the song, none of the songs before it is played: " + string.Join(",", p.Heard));
+            T.Ok(p.Asked == "{\"context_uri\":\"spotify:playlist:p\",\"offset\":{\"uri\":\"spotify:track:5\"}}", "jump: inside its playlist, so the playlist goes on: " + p.Asked);
+            foreach (string where in new[] { null, "spotify:artist:a" }) { p = new Player { Context = where }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Asked == null && p.Nexts == 0 && p.Plays == 1 && p.Played == "{\"uris\":[\"spotify:track:3\",\"spotify:track:2\",\"spotify:track:5\"]}", "jump: no playlist to start in (" + where + "), one direct start"); }
+            p = new Player { StateDown = true }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 0 && p.Plays == 1 && p.Played != null && s.Notice == null, "jump: the place is not known, one direct start");
+            foreach (var code in new[] { HttpStatusCode.NotFound, HttpStatusCode.Forbidden, HttpStatusCode.BadGateway }) { p = new Player { ContextStatus = code }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 0 && p.Played != null && p.Played.StartsWith("{\"uris\":[\"spotify:track:3\"") && s.Notice == null, "jump: the playlist refuses it (" + code + "), started directly"); }
+            p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("2"), 3); T.Ok(p.Nexts == 0 && p.Asked == null && p.Played == "{\"uris\":[\"spotify:track:2\",\"spotify:track:5\"]}", "jump: the song is in the queue twice, goes on from the one clicked: " + p.Played);
+            p = new Player { LostContext = true }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Played == "{\"uris\":[\"spotify:track:3\",\"spotify:track:2\",\"spotify:track:5\"]}", "jump: the playlist started another song, starts the right one and what follows it: " + p.Played);
             p = new Player(); s = With(p, new Store()); await s.JumpAsync(Pick("77"), 2); T.Ok(p.Nexts == 0 && p.Played.StartsWith("{\"uris\":[\"spotify:track:77\",\"spotify:track:1\""), "jump: no longer in the queue, starts it and the queue goes on");
             p = new Player { At = 1 }; s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Nexts == 0 && p.Played == null && s.Notice == null, "jump: it has just started by itself, nothing is touched");
             p = new Player { NextStatus = HttpStatusCode.BadGateway }; s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Played != null && p.Played.StartsWith("{\"uris\":[\"spotify:track:1\",\"spotify:track:2\""), "jump: server error on the way, starts it directly");
-            p = new Player(); for (int i = 10; i < 30; i++) p.Order.Add("" + i); s = With(p, new Store()); await s.JumpAsync(Pick("20"), 15); T.Ok(p.Nexts == 0 && p.Played.StartsWith("{\"uris\":[\"spotify:track:20\",\"spotify:track:21\""), "jump: far away, started directly with what follows");
-            p = new Player { NextStatus = HttpStatusCode.Forbidden }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && p.Played == null && s.Notice != null && s.Notice.Error == SpotifyError.Forbidden && s.JumpingTo == null, "jump: refused, stops and says so");
+            p = new Player(); for (int i = 10; i < 30; i++) p.Order.Add("" + i); s = With(p, new Store()); await s.JumpAsync(Pick("20"), 15); T.Ok(p.Nexts == 0 && p.At == p.Order.IndexOf("20") && p.Played == null && p.Plays == 1, "jump: far away, straight there too");
+            p = new Player { NextStatus = HttpStatusCode.Forbidden }; s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Nexts == 1 && p.Played == null && s.Notice != null && s.Notice.Error == SpotifyError.Forbidden && s.JumpingTo == null, "jump: refused, stops and says so");
             var old = new Store(); old.Json = old.Json.Replace("user-modify-playback-state", "x"); p = new Player(); s = With(p, old); await s.JumpAsync(Pick("1"), 0); T.Ok(p.Nexts == 0 && s.Notice.Error == SpotifyError.NeedsReconnect, "jump: older connection asks for approval");
-            p = new Player(); s = With(p, new Store()); await Task.WhenAll(s.JumpAsync(Pick("3"), 2), s.JumpAsync(Pick("3"), 2)); T.Ok(p.At == 3, "jump: a double click moves once");
-            p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Nexts == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
-            p = new Player { Order = new List<string> { "0", "1", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); await s.JumpAsync(Pick("0"), 1); T.Ok(p.At == 2 && p.Played == null && s.Notice == null, "jump: a later copy of the song that is playing");
+            p = new Player(); s = With(p, new Store()); await Task.WhenAll(s.JumpAsync(Pick("3"), 2), s.JumpAsync(Pick("3"), 2)); T.Ok(p.At == 3 && p.Plays == 1, "jump: a double click moves once");
+            p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Plays == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
+            p = new Player { Order = new List<string> { "0", "1", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); await s.JumpAsync(Pick("0"), 1); T.Ok(p.Nexts == 0 && p.Asked == null && p.Played == "{\"uris\":[\"spotify:track:0\",\"spotify:track:3\"]}" && s.Notice == null, "jump: a later copy of the song that is playing");
             p = new Player { Order = new List<string> { "0", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); p.At = 1; await s.JumpAsync(Pick("0"), 0); T.Ok(p.Nexts == 0 && p.Played == null && s.Notice == null, "jump: that copy has just started by itself, nothing is touched");
         }
 

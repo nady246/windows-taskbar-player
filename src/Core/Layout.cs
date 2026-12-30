@@ -141,14 +141,14 @@ namespace TaskbarPlayer
         }
 
         /// <summary>The disc of the playing app: left of the cover, centered on it and never larger than it, the same for every app.
-        /// Spotify asks for a logo of 21+ px with half its height kept clear. Where that doesn't fit there is no disc.</summary>
+        /// A thick ring close around the logo (Nadav, 1.2.1). Spotify asks for a logo of 21+ px. Where the disc doesn't fit there is none.</summary>
         public static BadgeLayout Badge(bool taskbar, BarMode mode, double barWidth, double barHeight, double cover)
         {
-            double size = taskbar ? 44 : 54, inner = taskbar ? 42 : 44, gap = taskbar ? 4 : 6;
+            double size = taskbar ? 44 : 54, inner = taskbar ? 30 : 38, icon = taskbar ? 26 : 33, gap = taskbar ? 4 : 6;
             bool fits = taskbar ? cover > 0 && mode == BarMode.Full && barWidth >= 260 && barHeight >= size : cover >= size;
             if (!fits) return new BadgeLayout { Cover = cover, TotalWidth = cover, TotalHeight = cover };
             double big = Math.Max(cover, size);                          // on the taskbar the cover grows to the size of the disc
-            return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = inner / 2, Y = (big - size) / 2, Cover = big, CoverX = size + gap, TotalWidth = size + gap + big, TotalHeight = big };
+            return new BadgeLayout { Show = true, Size = size, Inner = inner, Icon = icon, Y = (big - size) / 2, Cover = big, CoverX = size + gap, TotalWidth = size + gap + big, TotalHeight = big };
         }
     }
 }

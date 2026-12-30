@@ -1230,13 +1230,15 @@ namespace TaskbarPlayer.Tests
             });
         }
 
-        /// <summary>Left of the cover, centered on it, never larger than it, with free space around the logo.</summary>
+        /// <summary>Left of the cover, centered on it, never larger than it, with a thick ring close around the logo.</summary>
         private static void Beside(string n, BadgeLayout b)
         {
             T.Ok(b.X >= 0 && b.X + b.Size < b.CoverX, n + ": left of the cover, not touching");
             T.Ok(Math.Abs((b.Y + b.Size * 0.5) - b.Cover * 0.5) < 1e-6, n + ": centered on the cover");
             T.Ok(b.Size <= b.Cover, n + ": never larger than the cover");
-            T.Ok(b.CoverX - (b.X + (b.Size + b.Icon) * 0.5) >= b.Icon * 0.5 && b.X + (b.Size - b.Icon) * 0.5 >= b.Icon * 0.5, n + ": free space on both sides");
+            double free = (b.Inner - b.Icon) * 0.5, ring = (b.Size - b.Inner) * 0.5;
+            T.Ok(free >= 1.5 && free <= 3, n + ": the ring almost touches the logo, all around");
+            T.Ok(ring >= 6 && ring <= b.Icon * 0.5, n + ": a thick ring, thinner than the logo");
             T.Ok(b.TotalWidth >= b.CoverX + b.Cover && b.TotalHeight >= b.Cover, n + ": fits bounds");
         }
 
@@ -1246,10 +1248,9 @@ namespace TaskbarPlayer.Tests
             {
                 BadgeLayout b = Layout.Badge(false, BarMode.Full, 0, 0, 76);
                 T.Ok(b.Show, "PanelBadge: shown");
-                T.Eq(22.0, b.Icon, "PanelBadge: icon 22");
                 T.Ok(b.Icon >= 21.0, "PanelBadge: icon >= 21");
-                T.Ok(b.Inner >= 2.0 * b.Icon, "PanelBadge: inner >= 2x icon");
-                T.Ok((b.Inner - b.Icon) * 0.5 >= b.Icon * 0.5 - 1e-6, "PanelBadge: half-height clear space");
+
+
                 T.Ok(b.Size > b.Inner, "PanelBadge: ring outside inner");
                 Beside("PanelBadge", b);
                 T.Eq(76.0, b.Cover, "PanelBadge: cover keeps its size");
@@ -1270,9 +1271,9 @@ namespace TaskbarPlayer.Tests
                     double cover = Math.Max(16, Math.Min(40, h - 16));
                     BadgeLayout b = Layout.Badge(true, BarMode.Full, 260, h, cover);
                     T.Ok(b.Show, "BarBadge h=" + h + ": shown at 260");
-                    T.Eq(21.0, b.Icon, "BarBadge h=" + h + ": icon 21");
-                    T.Eq(42.0, b.Inner, "BarBadge h=" + h + ": inner 42");
-                    T.Ok(b.Inner >= 2.0 * b.Icon && b.Size > b.Inner, "BarBadge h=" + h + ": free space & ring");
+                    T.Ok(b.Icon >= 21.0, "BarBadge h=" + h + ": icon >= 21");
+
+
                     Beside("BarBadge h=" + h, b);
                     T.Ok(b.Cover >= cover && b.Cover <= h + 1e-6, "BarBadge h=" + h + ": within bar height");
                 }

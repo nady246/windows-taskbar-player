@@ -203,8 +203,9 @@ namespace TaskbarPlayer
         }
 
         /// <summary>
-        /// Moves the player to a song the user picked in the queue, as Spotify itself does: the songs before it are skipped
-        /// and the playlist goes on after it. If the player ends up elsewhere, or the song is far away, it is started directly.
+        /// Moves the player straight to a song the user picked in the queue; the songs before it are never played on the way.
+        /// The next song: one "next". Further on: the playlist or album is started at that song, so it goes on after it.
+        /// Where that can't be done, or the player ends up elsewhere, the song is started with the rest of the queue behind it.
         /// </summary>
         public async Task JumpAsync(QueueItem wanted, int position)
         {
@@ -221,14 +222,23 @@ namespace TaskbarPlayer
                 if (g != generation) return;
                 bool there = q.Current != null && q.Current.Uri == wanted.Uri && (!copy || Nearest(q.Items, wanted.Uri, position) < 0);           // it started by itself meanwhile
                 int at = there ? -1 : Nearest(q.Items, wanted.Uri, position);
-                if (at >= 0 && at < MaxSkips)
+                bool once = q.Items.FindAll(delegate(QueueItem i) { return i.Uri == wanted.Uri; }).Count == 1 && (q.Current == null || q.Current.Uri != wanted.Uri);      // a playlist is started at the first copy of a song
+                string context = at > 0 && once ? await Place() : null;
+                if (g != generation) return;
+                if (at == 0 || context != null)
                 {
+                    bool sent = false;
                     try
                     {
-                        for (int i = 0; i <= at; i++) { await client.NextAsync(CancellationToken.None); if (g != generation) return; }
-                        there = await Arrived(wanted.Uri, g);
+                        if (at == 0) await client.NextAsync(CancellationToken.None); else await client.PlayInAsync(context, wanted.Uri, CancellationToken.None);
+                        sent = true; if (g != generation) return;
+                        there = await Arrived(q.Current == null ? null : q.Current.Uri, wanted.Uri, g);
                     }
-                    catch (SpotifyException e) { if (e.Error != SpotifyError.Network) throw; }     // stuck on the way: start it directly
+                    catch (SpotifyException e)
+                    {
+                        if (sent && !IsLost(e)) there = true;                // it was done, only the look at it failed: starting the song again would be heard
+                        else if (IsLost(e) || e.Error == SpotifyError.RateLimited || e.Error == SpotifyError.NotConnected || (at == 0 && e.Error != SpotifyError.Network)) throw;
+                    }
                     if (g != generation) return;
                 }
                 if (!there)
@@ -253,21 +263,29 @@ namespace TaskbarPlayer
             }
         }
 
-        /// <summary>Two looks in a row must agree, because an old answer can show the song in passing.</summary>
-        async Task<bool> Arrived(string uri, int g)
+        /// <summary>The playlist or album playing now. Not knowing it only costs the way to start the song.</summary>
+        async Task<string> Place()
         {
-            int agree = 0;
-            for (int i = 0; i < 5 && agree < 2; i++)
+            try { return await client.GetContextAsync(CancellationToken.None); }
+            catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected || e.Error == SpotifyError.RateLimited) throw; return null; }
+        }
+
+        /// <summary>Two looks in a row must agree, because an old answer can show another song in passing. from: what played before.</summary>
+        async Task<bool> Arrived(string from, string uri, int g)
+        {
+            string last = null;
+            for (int i = 0; i < 5; i++)
             {
                 await Task.Delay(Pause);
                 QueueResult now = await client.GetQueueAsync(CancellationToken.None);
                 if (g != generation) return false;
-                agree = now.Current != null && now.Current.Uri == uri ? agree + 1 : 0;
+                string at = now.Current == null ? null : now.Current.Uri;
+                if (at != null && at == last && (at == uri || at != from)) return at == uri;       // there, or surely somewhere else
+                last = at;
             }
-            return agree == 2;
+            return false;
         }
 
-        const int MaxSkips = 10;               // further than this would be a burst of requests
         static bool IsTrack(string uri) { return uri != null && uri.StartsWith("spotify:track:", StringComparison.Ordinal); }
 
         public int Pause = 700;                // ms between looks at the player; shorter in tests

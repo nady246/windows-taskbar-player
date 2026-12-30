@@ -52,6 +52,7 @@ static class BadgeShots
     static double Angle(BarWindow b) { return ((RotateTransform)Get(Get(b, "badge"), "spin")).Angle; }
     static DependencyObject Flip(BarWindow b) { return (DependencyObject)Get(Get(b, "badge"), "flip"); }
     static double Phase(BarWindow b) { var f = Flip(b); return (double)f.GetValue((DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null)); }
+    static int Turns(BarWindow b) { return (int)Get(Get(b, "badge"), "flipNo"); }
     static async Task Strip(string other)          // the disc turning over, frame by frame
     {
         var v = new DrawingVisual(); using (var d = v.RenderOpen())
@@ -104,19 +105,23 @@ static class BadgeShots
             Ok(f0 == 0 && f1 > 0.05 && f1 < 0.95, id + ": turns over when the song changes"); await Task.Delay(700); Ok(Phase(b) == 0, id + ": and rests again");
             b.Update(); await Task.Delay(100); Ok(Phase(b) == 0, id + ": the same song does not turn it over"); await Task.Delay(1000);
             app.Media.Current.Art = Plain(Colors.Crimson); b.Update(); await Task.Delay(250); double c1 = Phase(b); await Task.Delay(800); Ok(c1 > 0.02 && c1 < 0.95 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.Crimson), id + ": a new cover turns it over at once and colours it");
-            app.Media.Current.Title += " 4"; b.Update(); await Task.Delay(200); bool waits = Phase(b) == 0; app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(250); c1 = Phase(b); await Task.Delay(800); Ok(waits && c1 > 0.02 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": the name first and the cover after: one turn, with the new colour");
+            app.Media.Current.Title += " 4"; b.Update(); await Task.Delay(200); bool waits = Phase(b) == 0; app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(450); c1 = Phase(b); await Task.Delay(800); Ok(waits && c1 > 0.02 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": the name first and the cover after: one turn, with the new colour");
             await Task.Delay(700); Ok(Phase(b) == 0, id + ": and no second turn");
             app.Media.Current.Title += " 4b"; app.Media.Current.Art = null; b.Update(); await Task.Delay(1500); waits = Phase(b) == 0; app.Media.Current.Art = Plain(Colors.DarkOrange); b.Update(); await Task.Delay(1000); c1 = Phase(b); await Task.Delay(1500); Ok(waits && c1 == 0 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DarkOrange), id + ": a slow cover still gives one turn");
             app.Media.Current.Title += " 4c"; app.Media.Current.Art = null; b.Update(); await Task.Delay(3000); Ok(Phase(b) == 0 && Shown(b) == null, id + ": no cover: back to the plain colours");
             app.Media.Current.Art = Plain(Colors.Gold); b.Update(); await Task.Delay(200); b.Hide(); b.Show(); app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(560); c1 = Phase(b); await Task.Delay(500); Ok(c1 > 0.3 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": hidden in the middle of a turn: the next turn is whole");
             foreach (int skip in new[] { 200, 450 })          // skipped in the middle of a turn, and the next cover is slow
             {
-                app.Media.Current.Art = Plain(Colors.Crimson); app.Media.Current.Title += " s"; b.Update(); await Task.Delay(skip); app.Media.Current.Art = null; app.Media.Current.Title += " t"; b.Update();
-                await Task.Delay(1400 - skip); Ok(Phase(b) == 0 && Tint.Same(Shown(b), Colors.Crimson), id + ": skipped after " + skip + " ms: keeps the colour until the next cover comes");
-                app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(300); c1 = Phase(b); await Task.Delay(700); Ok(c1 > 0.02 && Phase(b) == 0 && Tint.Same(Shown(b), Colors.DodgerBlue), id + ": and then one turn");
+                Color? before = Shown(b); app.Media.Current.Art = Plain(Colors.Crimson); app.Media.Current.Title += " s"; b.Update(); await Task.Delay(skip); app.Media.Current.Art = null; app.Media.Current.Title += " t"; b.Update();
+                await Task.Delay(1400 - skip); Ok(Phase(b) == 0 && Tint.Same(Shown(b), skip < 400 ? before : Colors.Crimson), id + ": skipped after " + skip + " ms: keeps the colour until the next cover comes");
+                app.Media.Current.Art = Plain(Colors.Gold); if (skip > 400) app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(300); c1 = Phase(b); await Task.Delay(700); Ok(c1 > 0.02 && Phase(b) == 0 && Tint.Same(Shown(b), skip > 400 ? Colors.DodgerBlue : Colors.Gold), id + ": and then one turn");
             }
             app.Media.Current.Art = Plain(Colors.DodgerBlue); b.Update(); await Task.Delay(200); Ok(Phase(b) == 0, id + ": the same cover again changes nothing");
             app.Media.Current.Art = Plain(Colors.Gold); b.Update(); await Task.Delay(550); app.Media.Current.Art = Plain(Colors.LimeGreen); app.Media.Current.Title += " 5"; b.Update(); await Task.Delay(1800); Ok(Phase(b) == 0 && Tint.Same(Shown(b), Colors.LimeGreen), id + ": skipping fast ends on the last cover");
+            await Task.Delay(1000); int turns = Turns(b); double was = Angle(b), most = 0, prev = was; var clock = Stopwatch.StartNew();
+            foreach (Color c in new[] { Colors.Crimson, Colors.Gold, Colors.DodgerBlue, Colors.DarkOrange, Colors.Purple }) { app.Media.Current.Title += " q"; app.Media.Current.Art = Plain(c); b.Update(); for (int i = 0; i < 5; i++) { await Task.Delay(50); double at = Angle(b); most = Math.Max(most, (at - prev + 360) % 360); prev = at; } }
+            double spun = (prev - was + 360) % 360, due = clock.Elapsed.TotalSeconds * 60 % 360; await Task.Delay(2000); Ok(Turns(b) == turns + 1 && Tint.Same(Shown(b), Colors.Purple), id + ": five songs in a row: one turn, for the last (" + (Turns(b) - turns) + ")");
+            Ok(Math.Abs(spun - due) < 12 && most < 40, id + ": the disc goes on turning through song changes, never starts over (" + spun.ToString("0") + " of " + due.ToString("0") + " degrees)");
             spin.SetValue(null, false); app.Media.Current.Art = Plain(Colors.Crimson); b.Update(); Ok(Tint.Same(Shown(b), Colors.Crimson), id + ": turned off in settings, the colour still changes");
             spin.SetValue(null, false); app.Media.Current.Title += " 3"; b.Update(); await Task.Delay(800); Ok(Phase(b) == 0, id + ": no turning over when turned off in settings"); spin.SetValue(null, true); app.Media.Current.Playing = true; b.Update();
             b.Hide(); double h0 = Angle(b); await Task.Delay(300); Ok(h0 == Angle(b), id + ": stands still while hidden"); b.Close();

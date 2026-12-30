@@ -25,13 +25,14 @@ Note: Vertical taskbars and Windows 10 are not supported.
 
 TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliated with Spotify or Microsoft.
 
-### What's New (1.2)
+### What's New (1.2.1)
 
 • The button that adds to Liked Songs is now a heart. Press an empty heart to add the song, and it fills. A song that is already in Liked Songs shows a filled heart. The heart does not remove songs. Needs the Spotify connection.
 • Connecting Spotify is now a short guide with 3 steps. It copies what you need to paste and continues by itself. Spotify Premium is required.
 • If the Spotify connection expires or breaks, the player tells you and guides you to connect again.
 • The first run is simpler: one question, and the player is ready. You can switch between English and Hebrew on the first screen.
-• The logo of the app that is playing now appears by the cover, with a disc around it in the colour of the cover. It turns while music plays, stops when it is paused, and flips to the new colour when the song changes.
+• The logo of the app that is playing now appears by the cover, with a disc around it in the colour of the cover. It turns smoothly while music plays, stops when it is paused, and flips to the new colour when the song changes.
+• Choosing a song in the Spotify queue now goes straight to it, without passing through the songs before it.
 • New installs show the player on every screen. You can change this in the settings.
 • The player now finds its place even when Windows temporarily does not list the taskbar buttons.
 
@@ -78,13 +79,14 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 
 TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת על ידי Spotify או Microsoft, אינה מאושרת על ידן ואינה קשורה אליהן.
 
-### מה חדש (1.2)
+### מה חדש (1.2.1)
 
 • הכפתור שמוסיף ל״שירים שאהבתי״ הוא עכשיו לב. לחיצה על לב ריק מוסיפה את השיר והלב מתמלא. שיר שכבר נמצא שם מוצג עם לב מלא. הלב לא מסיר שירים. נדרש חיבור ל-Spotify.
 • חיבור Spotify הוא עכשיו מדריך קצר של 3 צעדים. הוא מעתיק בשבילכם את מה שצריך להדביק וממשיך לבד. נדרש Spotify Premium.
 • אם החיבור ל-Spotify פג או נותק, הנגן אומר לכם ומדריך אתכם לחבר שוב.
 • ההפעלה הראשונה פשוטה יותר: שאלה אחת, והנגן מוכן. אפשר לעבור בין אנגלית לעברית כבר במסך הראשון.
-• הלוגו של האפליקציה שמנגנת מופיע ליד העטיפה, ומסביבו דיסק בצבע העטיפה. הוא מסתובב כשיש מוזיקה, נעצר בהשהיה ומתהפך לצבע החדש כשהשיר מתחלף.
+• הלוגו של האפליקציה שמנגנת מופיע ליד העטיפה, ומסביבו דיסק בצבע העטיפה. הוא מסתובב בצורה חלקה כשיש מוזיקה, נעצר בהשהיה ומתהפך לצבע החדש כשהשיר מתחלף.
+• בחירת שיר בתור של Spotify עוברת ישר אליו, בלי לעבור דרך השירים שלפניו.
 • בהתקנה חדשה הנגן מופיע בכל המסכים. אפשר לשנות את זה בהגדרות.
 • הנגן מוצא את מקומו גם כש-Windows לא מציג לרגע את רשימת הכפתורים בשורת המשימות.
 
