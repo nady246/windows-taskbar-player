@@ -121,6 +121,16 @@ namespace TaskbarPlayer.Tests
             w = new Web(); s = New(w, new Store()); await s.RefreshAsync(); T.Ok(!s.IsLiked(one) && s.Knows(one), "heart: known not to be saved");
             T.Ok(!s.Knows(other) && !s.Knows(null), "knows: not about another song");
 
+            // Windows writes the artist in Latin letters, Spotify's server in Hebrew
+            Func<string, string, double, NowPlaying> len = delegate(string t, string a, double sec) { var n = Song(t, a); n.Duration = TimeSpan.FromSeconds(sec); return n; };
+            w = new Web { Title = "אהבה חולה", Artist = "פאר טסי", Saved = true }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(s.IsLiked(len("אהבה חולה", "Peer Tasi", 182.4)), "alphabets: same title and length, artist in other letters, filled ahead");
+            T.Ok(!s.IsLiked(len("אהבה חולה", "Peer Tasi", 190)) && !s.IsLiked(len("אהבה חולה", "Peer Tasi", 0)), "alphabets: another length, or none, is not proof");
+            T.Ok(!s.IsLiked(len("אהבה חולה", "עומר אדם", 182)) && !s.IsLiked(len("אחר", "Peer Tasi", 182)), "alphabets: another artist in the same letters, or another title, is not it");
+            w = new Web { Title = "אהבה חולה", Artist = "פאר טסי" }; s = New(w, new Store()); NowPlaying heb = len("אהבה חולה", "Peer Tasi", 182); await s.LikeAsync(delegate { return heb; });
+            T.Ok(s.IsSaved(heb) && w.Added.Count == 1 && s.Notice == null, "alphabets: can be added");
+            w = new Web { Artist = "Omer Adam" }; s = New(w, new Store()); await s.RefreshAsync(); T.Ok(s.Knows(len("Intro", "עומר אדם", 181)) && !s.Knows(len("Intro", "Eden Hason", 182)), "alphabets: the other way round");
+
             // after a long pause Spotify names no song at all
             w = new Web { Saved = true }; s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.RefreshAsync();
             T.Ok(s.IsLiked(one) && s.Knows(one), "asleep: a filled heart stays filled");
@@ -172,7 +182,7 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown, Asleep; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues, Puts; public Task PutHold, SavedHold; public Action OnSavedAsked; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown, Asleep; public int Ms = 182000; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues, Puts; public Task PutHold, SavedHold; public Action OnSavedAsked; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
@@ -190,7 +200,7 @@ namespace TaskbarPlayer.Tests
                         if ((int)QueueStatus == 429) r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
                         return r;
                     }
-                    Queues++; body = Asleep ? "{\"currently_playing\":null,\"queue\":[]}" : "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold;
+                    Queues++; body = Asleep ? "{\"currently_playing\":null,\"queue\":[]}" : "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"duration_ms\":" + Ms + ",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold;
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
             }

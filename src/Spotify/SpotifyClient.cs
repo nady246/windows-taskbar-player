@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 
 namespace TaskbarPlayer
 {
-    public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
+    public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; public double Seconds; }
     public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
     public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect, SongChanged, NoSong }
 
@@ -397,7 +397,7 @@ namespace TaskbarPlayer
             string artist = names.Count > 0 ? string.Join(", ", names) : Str(show, "name") ?? "";
             IEnumerable images = List(o, "images");
             if (!images.GetEnumerator().MoveNext()) images = List(Get(o, "album") as IDictionary<string, object> ?? show, "images");
-            return new QueueItem { Uri = Str(o, "uri"), Title = Str(o, "name") ?? "", Artist = artist, ImageUrl = Image(images) };
+            return new QueueItem { Uri = Str(o, "uri"), Title = Str(o, "name") ?? "", Artist = artist, ImageUrl = Image(images), Seconds = Number(o, "duration_ms") / 1000 };
         }
 
         static string Image(IEnumerable images)
@@ -415,6 +415,7 @@ namespace TaskbarPlayer
 
         static object Get(IDictionary<string, object> o, string key) { object v; return o != null && o.TryGetValue(key, out v) ? v : null; }
         static string Str(IDictionary<string, object> o, string key) { return Get(o, key) as string; }
+        static double Number(IDictionary<string, object> o, string key) { object v = Get(o, key); return v is int || v is long || v is double || v is decimal ? Convert.ToDouble(v) : 0; }
         static IEnumerable List(IDictionary<string, object> o, string key) { object v = Get(o, key); return v is string || !(v is IEnumerable) ? new object[0] : (IEnumerable)v; }
 
         static object Json(string s)

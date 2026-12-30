@@ -68,7 +68,7 @@ namespace TaskbarPlayer
         {
             return n != null && n.IsSpotify && current != null && !string.IsNullOrEmpty(current.Uri)
                 && string.Equals((current.Title ?? "").Trim(), n.Title, StringComparison.OrdinalIgnoreCase)
-                && SameArtist((current.Artist ?? "").Trim(), n.Artist);
+                && (SameArtist((current.Artist ?? "").Trim(), n.Artist) || OtherLetters(current, n));
         }
 
         /// <summary>Windows may hold only the first artist, or all of them; two songs can share a title.</summary>
@@ -78,6 +78,20 @@ namespace TaskbarPlayer
             int comma = api.IndexOf(", ", StringComparison.Ordinal);
             return api.IndexOf(shown, StringComparison.OrdinalIgnoreCase) >= 0
                 || shown.IndexOf(comma > 0 ? api.Substring(0, comma) : api, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Spotify for Windows may write "Peer Tasi" where the server has the name in Hebrew. The same length is then the proof.</summary>
+        static bool OtherLetters(QueueItem api, NowPlaying n)
+        {
+            string first = (api.Artist ?? "").Split(',')[0];
+            return HasLetters(first, true) != HasLetters(n.Artist, true) && HasLetters(first, false) != HasLetters(n.Artist, false)
+                && api.Seconds > 0 && Math.Abs(api.Seconds - n.Duration.TotalSeconds) <= 2;
+        }
+
+        static bool HasLetters(string s, bool latin)
+        {
+            foreach (char c in s ?? "") if (char.IsLetter(c) && (c < 0x250 || (c >= 0x1E00 && c < 0x1F00)) == latin) return true;
+            return false;
         }
 
         /// <summary>What Spotify said about the previous song no longer counts.</summary>
