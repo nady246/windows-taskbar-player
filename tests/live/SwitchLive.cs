@@ -90,13 +90,15 @@ static class SwitchLive
         try
         {
             for (int i = 0; i < 50 && p2.MainWindowHandle == IntPtr.Zero; i++) { await Task.Delay(100); p2.Refresh(); }
-            foreach (string what in new[] { "guide", "panel" })
+            bool there = p2.MainWindowHandle != IntPtr.Zero; Ok(there, "the other program opened");
+            uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            foreach (string what in there ? new[] { "guide", "panel" } : new string[0])
             {
                 panel.CloseIt(); SetForegroundWindow(p2.MainWindowHandle); await Task.Delay(400);
                 if (Front() != (uint)p2.Id) { RectI q; GetWindowRect(p2.MainWindowHandle, out q); SetCursorPos(q.Left + 200, q.Top + 12); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(400); }
                 Ok(Front() == (uint)p2.Id, what + ": another program has the keyboard first");
-                if (what == "guide") { var g = new GuideWindow(app); g.OpenExtra(one); await Task.Delay(700); Ok(Front() != (uint)p2.Id, "guide: takes the keyboard"); g.Close(); }
-                else { panel.OpenAt(one, true); await Task.Delay(700); Ok(Front() != (uint)p2.Id, "panel: takes the keyboard"); panel.CloseIt(); }
+                if (what == "guide") { var g = new GuideWindow(app); g.OpenExtra(one); await Task.Delay(700); Ok(Front() == me, "guide: takes the keyboard"); g.Close(); }
+                else { panel.OpenAt(one, true); await Task.Delay(700); Ok(Front() == me, "panel: takes the keyboard"); panel.CloseIt(); }
                 await Task.Delay(500); Ok(Front() == (uint)p2.Id, what + ": closing it gives the keyboard back");
             }
         }
