@@ -26,7 +26,7 @@ Rules (DIP values are multiplied by Scale):
 6. Top/Bottom = the bar's. OpensUp = bar centre is in the lower half of Monitor.
 7. The rect never overlaps an obstacle and never leaves the bar. Obstacles overlapping Start or lying outside the bar must not crash it.
 
-While Windows doesn't list the taskbar buttons (UI Automation finds no Start), `Layout.Blind` updates the last snapshot from the native `Start` and `TrayNotifyWnd` child windows. If nothing moved the old snapshot is kept; otherwise the side of the app buttons counts as taken.
+While Windows doesn't list the taskbar buttons (UI Automation finds no Start), `Layout.Blind` updates the last snapshot from the native `Start` and `TrayNotifyWnd` child windows. If nothing moved the old snapshot is kept; otherwise the side of the app buttons counts as taken. When only the notification area changed, the known app buttons are kept. A second taskbar that was never seen whole takes its side from the main taskbar; if that isn't known either, the player stays hidden there.
 
 ## Spotify/SpotifyClient.cs
 ```csharp

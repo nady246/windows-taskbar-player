@@ -9,7 +9,7 @@ static class BlindBar
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IStore { void Count(out uint n); void At(uint i, out Key k); void Get(ref Key k, out Var v); void Set(ref Key k, ref Var v); void Commit(); }
     [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid g, out IStore s);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
-    static int fail; static TaskbarState last; static readonly object gate = new object();
+    static int fail, count; static TaskbarState last; static readonly object gate = new object();
     static void Wait(int ms) { var t = System.Diagnostics.Stopwatch.StartNew(); while (t.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(15); } }
     static List<RectI> Buttons()
     {
@@ -19,7 +19,7 @@ static class BlindBar
     }
     static RectI Check(string what)
     {
-        Wait(1500); TaskbarState s; lock (gate) s = last; RectI p = s.Placement.Rect; bool on = s.Placement.Mode != BarMode.Hidden; var all = Buttons();
+        Wait(1500); TaskbarState s; lock (gate) s = last; RectI p = s.Placement.Rect; bool on = s.Placement.Mode != BarMode.Hidden; var all = Buttons(); count = all.Count;
         bool ok = all.Count > 5 && (!on || !all.Any(delegate(RectI b) { return b.Left < p.Right - 1 && b.Right > p.Left + 1; })); if (!ok) fail++;
         Console.WriteLine((ok ? "ok   " : "FAIL ") + what + ": " + s.Placement.Mode + " " + p + ", buttons " + all.Count); return p;
     }
@@ -28,7 +28,7 @@ static class BlindBar
         var w = new TaskbarWatcher(); w.Changed += delegate(List<TaskbarState> l) { foreach (var s in l) if (s.Primary) lock (gate) last = s; }; w.EnsureHooks(); w.Start(); var fs = new List<Form>();
         try
         {
-            RectI first = Check("before"); TaskbarWatcher.BlindForTests = true; Check("blind, nothing moved");
+            RectI first = Check("before"); int had = count; TaskbarWatcher.BlindForTests = true; Check("blind, nothing moved");
             for (int i = 1; i <= 4; i++)
             {
                 var f = new Form { Text = "Taskbar test " + i, ShowInTaskbar = true, StartPosition = FormStartPosition.Manual, Location = new Point(-3000, -3000) }; IntPtr h = f.Handle; fs.Add(f);
@@ -36,8 +36,8 @@ static class BlindBar
                 Check("blind, " + i + " more");
             }
             foreach (var f in fs) f.Close(); fs.Clear();
-            RectI back = Check("blind, windows closed again"); if (Math.Abs(back.Right - first.Right) > 3) { fail++; Console.WriteLine("FAIL the player did not come back: " + back + " instead of " + first); }
-            TaskbarWatcher.BlindForTests = false; RectI end = Check("the list is back"); if (!end.Same(first)) { fail++; Console.WriteLine("FAIL not where it started"); }
+            RectI back = Check("blind, windows closed again"); if (count != had) Console.WriteLine("SKIP other windows opened or closed meanwhile (" + had + " buttons before, " + count + " now): place not compared, run again"); else if (Math.Abs(back.Right - first.Right) > 3) { fail++; Console.WriteLine("FAIL the player did not come back: " + back + " instead of " + first); }
+            TaskbarWatcher.BlindForTests = false; RectI end = Check("the list is back"); if (count != had) Console.WriteLine("SKIP place not compared"); else if (!end.Same(first)) { fail++; Console.WriteLine("FAIL not where it started"); }
         }
         finally { foreach (var f in fs) f.Close(); w.Dispose(); }
         Wait(500); long first2 = -1; var clock = System.Diagnostics.Stopwatch.StartNew();          // the first watcher has stopped
