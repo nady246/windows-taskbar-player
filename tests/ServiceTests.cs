@@ -169,20 +169,21 @@ namespace TaskbarPlayer.Tests
         static void Retries()
         {
             Func<SpotifyError, SpotifyException> err = delegate(SpotifyError e) { return new SpotifyException(e); };
-            T.Eq(3, SpotifyService.RetryAfter(0, true, false, null), "retry: first after 3 s");
-            T.Eq(6, SpotifyService.RetryAfter(1, true, false, null), "retry: then after 6 s");
-            T.Eq(0, SpotifyService.RetryAfter(2, true, false, null), "retry: then stops");
+            T.Eq(2, SpotifyService.RetryAfter(0, true, false, null), "retry: first after 2 s, the server is often just behind after a skip");
+            T.Eq(3, SpotifyService.RetryAfter(1, true, false, null), "retry: then after 3 s");
+            T.Eq(6, SpotifyService.RetryAfter(2, true, false, null), "retry: then after 6 s");
+            T.Eq(0, SpotifyService.RetryAfter(3, true, false, null), "retry: then stops");
             T.Eq(0, SpotifyService.RetryAfter(0, false, false, null), "retry: not when disconnected");
             T.Eq(0, SpotifyService.RetryAfter(0, true, true, null), "retry: not when known");
-            T.Eq(3, SpotifyService.RetryAfter(0, true, false, err(SpotifyError.Network)), "retry: after a network failure");
+            T.Eq(2, SpotifyService.RetryAfter(0, true, false, err(SpotifyError.Network)), "retry: after a network failure");
             foreach (SpotifyError e in new[] { SpotifyError.AuthExpired, SpotifyError.BadClientId, SpotifyError.NotConnected })
                 T.Eq(0, SpotifyService.RetryAfter(0, true, false, err(e)), "retry: not on " + e);
             Func<int, SpotifyException> limited = delegate(int sec) { return new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = sec }; };
             T.Eq(6, SpotifyService.RetryAfter(0, true, false, limited(5)), "retry: a short rate limit is waited out");
             T.Eq(61, SpotifyService.RetryAfter(1, true, false, limited(60)), "retry: a rate limit of a minute too");
             T.Eq(0, SpotifyService.RetryAfter(0, true, false, limited(61)), "retry: not after a long rate limit");
-            T.Eq(0, SpotifyService.RetryAfter(2, true, false, limited(5)), "retry: a rate limit does not go on for ever");
-            T.Eq(3, SpotifyService.RetryAfter(0, true, false, limited(0)), "retry: a rate limit without a time");
+            T.Eq(0, SpotifyService.RetryAfter(3, true, false, limited(5)), "retry: a rate limit does not go on for ever");
+            T.Eq(2, SpotifyService.RetryAfter(0, true, false, limited(0)), "retry: a rate limit without a time");
         }
 
         sealed class Store : ITokenStore

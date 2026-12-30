@@ -62,7 +62,7 @@ namespace TaskbarPlayer
         {
             if (!connected || knows || IsLost(error)) return 0;
             if (error != null && error.Error == SpotifyError.NotConnected) return 0;
-            int usual = attempt == 0 ? 3 : attempt == 1 ? 6 : 0;
+            int usual = attempt == 0 ? 2 : attempt == 1 ? 3 : attempt == 2 ? 6 : 0;
             if (usual == 0 || error == null || error.Error != SpotifyError.RateLimited) return usual;
             return error.RetryAfterSeconds > 60 ? 0 : Math.Max(usual, error.RetryAfterSeconds + 1);      // Spotify said when to come back
         }
