@@ -821,7 +821,7 @@ namespace TaskbarPlayer
                 if (extra)
                 {
                     replacedClientId = oldId;
-                    var ignoredExtra = app.Spotify.RefreshAsync();
+                    app.LookAgain();
                     ShowPage(GuidePage.Extra);
                     return;
                 }
@@ -832,7 +832,7 @@ namespace TaskbarPlayer
                     app.OpenQueue(target);
                     return;
                 }
-                var ignored = app.Spotify.RefreshAsync();
+                app.LookAgain();
                 ShowPage(GuidePage.Done);
                 return;
             }

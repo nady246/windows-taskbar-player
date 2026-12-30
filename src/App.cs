@@ -31,7 +31,8 @@ namespace TaskbarPlayer
         TaskbarWatcher watcher;
         FlyoutWindow flyout;
         GuideWindow guide;
-        DispatcherTimer spotifyDelay, upkeep;
+        readonly DispatcherTimer spotifyDelay = new DispatcherTimer();
+        DispatcherTimer upkeep;
         string lastKey;
         bool wasPlaying;
         int looks, retries;                 // looks: counts the times the looking started over
@@ -79,7 +80,6 @@ namespace TaskbarPlayer
             watcher.ForegroundChanged += delegate { flyout.ForegroundMoved(); };
             watcher.EnsureHooks(); watcher.Start();
 
-            spotifyDelay = new DispatcherTimer();
             spotifyDelay.Tick += delegate { LookNow(); };
             upkeep = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             upkeep.Tick += delegate { watcher.EnsureHooks(); };                              // explorer may have restarted
@@ -141,6 +141,9 @@ namespace TaskbarPlayer
             looks++; retries = 0;
             spotifyDelay.Stop(); spotifyDelay.Interval = TimeSpan.FromSeconds(1.5); spotifyDelay.Start();
         }
+
+        /// <summary>Asks at once: just connected, or the panel was opened.</summary>
+        public void LookAgain() { looks++; retries = 0; LookNow(); }
 
         /// <summary>Asks about the song on screen, and again later while the heart still has no answer.</summary>
         async void LookNow()
@@ -255,7 +258,7 @@ namespace TaskbarPlayer
         {
             if (state == null) return;
             flyout.OpenAt(state, settings);
-            if (Media.Current != null && Media.Current.IsSpotify) { var t = Spotify.RefreshAsync(); }
+            if (Media.Current != null && Media.Current.IsSpotify) LookAgain();
         }
 
         /// <summary>The app was started again while running.</summary>

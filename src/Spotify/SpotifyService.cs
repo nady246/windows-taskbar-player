@@ -58,8 +58,10 @@ namespace TaskbarPlayer
         public static int RetryAfter(int attempt, bool connected, bool knows, SpotifyException error)
         {
             if (!connected || knows || IsLost(error)) return 0;
-            if (error != null && (error.Error == SpotifyError.RateLimited || error.Error == SpotifyError.NotConnected)) return 0;
-            return attempt == 0 ? 3 : attempt == 1 ? 6 : 0;
+            if (error != null && error.Error == SpotifyError.NotConnected) return 0;
+            int usual = attempt == 0 ? 3 : attempt == 1 ? 6 : 0;
+            if (usual == 0 || error == null || error.Error != SpotifyError.RateLimited) return usual;
+            return error.RetryAfterSeconds > 60 ? 0 : Math.Max(usual, error.RetryAfterSeconds + 1);      // Spotify said when to come back
         }
 
         bool Matches(NowPlaying n)
@@ -153,7 +155,9 @@ namespace TaskbarPlayer
             {
                 if (i > 0) await Task.Delay(1000);              // Spotify's server is a little behind the player
                 await RefreshAsync();
-                if (g != generation || shown() == null || shown().Key != wanted.Key) return false;      // the song changed: add nothing
+                if (g != generation) return false;
+                NowPlaying n = shown();
+                if (n == null || n.Key != wanted.Key) { Notice = new SpotifyException(SpotifyError.SongChanged); return false; }      // add nothing, and say so: the heart was already full
                 if (Error != null) { Notice = Error; return false; }
             }
             if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(SpotifyError.NoMatch); return false; }

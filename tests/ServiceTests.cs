@@ -83,7 +83,8 @@ namespace TaskbarPlayer.Tests
             w = new Web { QueueStatus = HttpStatusCode.BadGateway }; s = New(w, new Store()); shownFilled = true; s.Changed += delegate { shownFilled = s.IsLiked(one); };
             await s.LikeAsync(delegate { return one; }); T.Ok(!s.IsLiked(one) && !shownFilled, "heart: queue failed, empty again");
             w = new Web { Title = "Old" }; s = New(w, new Store()); NowPlaying cur = one; w.OnQueue = delegate { cur = other; }; shownFilled = true; s.Changed += delegate { shownFilled = s.IsLiked(one); };
-            await s.LikeAsync(delegate { return cur; }); T.Ok(!s.IsLiked(one) && !shownFilled && w.Puts == 0, "heart: song changed before adding, empty again");
+            await s.LikeAsync(delegate { return cur; }); T.Ok(!s.IsLiked(one) && !shownFilled && w.Puts == 0, "heart: song changed before adding, empty again"); T.Ok(s.Notice != null && s.Notice.Error == SpotifyError.SongChanged, "heart: song changed before adding, says so");
+            w = new Web { Title = "Old" }; s = New(w, new Store()); cur = one; w.OnQueue = delegate { s.Disconnect(); cur = other; }; await s.LikeAsync(delegate { return cur; }); T.Ok(s.Notice == null && w.Puts == 0, "heart: disconnected before adding, no message about the song");
             w = new Web(); s = New(w, new Store()); int asks = 0;
             await s.LikeAsync(delegate { if (asks++ > 0) throw new InvalidOperationException("x"); return Song("Nope", "One"); });
             T.Ok(!s.IsLiked(Song("Nope", "One")) && s.Notice != null, "heart: an unexpected error empties it and does not throw");
@@ -144,8 +145,14 @@ namespace TaskbarPlayer.Tests
             T.Eq(0, SpotifyService.RetryAfter(0, false, false, null), "retry: not when disconnected");
             T.Eq(0, SpotifyService.RetryAfter(0, true, true, null), "retry: not when known");
             T.Eq(3, SpotifyService.RetryAfter(0, true, false, err(SpotifyError.Network)), "retry: after a network failure");
-            foreach (SpotifyError e in new[] { SpotifyError.AuthExpired, SpotifyError.BadClientId, SpotifyError.RateLimited, SpotifyError.NotConnected })
+            foreach (SpotifyError e in new[] { SpotifyError.AuthExpired, SpotifyError.BadClientId, SpotifyError.NotConnected })
                 T.Eq(0, SpotifyService.RetryAfter(0, true, false, err(e)), "retry: not on " + e);
+            Func<int, SpotifyException> limited = delegate(int sec) { return new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = sec }; };
+            T.Eq(6, SpotifyService.RetryAfter(0, true, false, limited(5)), "retry: a short rate limit is waited out");
+            T.Eq(61, SpotifyService.RetryAfter(1, true, false, limited(60)), "retry: a rate limit of a minute too");
+            T.Eq(0, SpotifyService.RetryAfter(0, true, false, limited(61)), "retry: not after a long rate limit");
+            T.Eq(0, SpotifyService.RetryAfter(2, true, false, limited(5)), "retry: a rate limit does not go on for ever");
+            T.Eq(3, SpotifyService.RetryAfter(0, true, false, limited(0)), "retry: a rate limit without a time");
         }
 
         sealed class Store : ITokenStore

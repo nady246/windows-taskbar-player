@@ -119,6 +119,7 @@ namespace TaskbarPlayer
                 case SpotifyError.BadClientId: return BadClientId;
                 case SpotifyError.NeedsReconnect: return P("כדי לעבור לשיר מתוך התור, Spotify צריך אישור נוסף. מאשרים פעם אחת בדפדפן.", "To jump to a song in the queue, Spotify needs one more approval in the browser.");
                 case SpotifyError.NoMatch: return P("Spotify לא זיהה את השיר הזה, אז הוא לא נוסף.", "Spotify didn't recognise this item, so it was not added.");
+                case SpotifyError.SongChanged: return P("השיר התחלף לפני שהספקנו להוסיף אותו, אז הוא לא נוסף.", "The song changed before it could be added, so it was not added.");
                 case SpotifyError.Cancelled: return P("החיבור בוטל.", "The connection was cancelled.");
                 default: return P("משהו השתבש מול Spotify.", "Something went wrong with Spotify.");
             }
