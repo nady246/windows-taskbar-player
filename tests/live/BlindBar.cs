@@ -10,7 +10,7 @@ static class BlindBar
     [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid g, out IStore s);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
     static int fail; static TaskbarState last; static readonly object gate = new object();
-    static void Wait(int ms) { for (int i = 0; i < ms; i += 15) { Application.DoEvents(); Thread.Sleep(15); } }
+    static void Wait(int ms) { var t = System.Diagnostics.Stopwatch.StartNew(); while (t.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(15); } }
     static List<RectI> Buttons()
     {
         var o = new List<RectI>(); IntPtr bar = FindWindow("Shell_TrayWnd", null);
@@ -40,8 +40,14 @@ static class BlindBar
             TaskbarWatcher.BlindForTests = false; RectI end = Check("the list is back"); if (!end.Same(first)) { fail++; Console.WriteLine("FAIL not where it started"); }
         }
         finally { foreach (var f in fs) f.Close(); w.Dispose(); }
-        lock (gate) last = null; TaskbarWatcher.BlindForTests = true; w = new TaskbarWatcher(); w.Changed += delegate(List<TaskbarState> l) { foreach (var s in l) if (s.Primary) lock (gate) last = s; }; w.Start();
-        try { Wait(9000); bool early; lock (gate) early = last != null; if (early) fail++; Console.WriteLine((early ? "FAIL" : "ok  ") + " blind from the start: waits for explorer first"); Wait(1500); Check("blind from the start, after 10 s"); }
+        Wait(500); long first2 = -1; var clock = System.Diagnostics.Stopwatch.StartNew();          // the first watcher has stopped
+        lock (gate) last = null; TaskbarWatcher.BlindForTests = true; w = new TaskbarWatcher(); w.Changed += delegate(List<TaskbarState> l) { foreach (var s in l) if (s.Primary) lock (gate) { if (first2 < 0) first2 = clock.ElapsedMilliseconds; last = s; } }; w.Start();
+        try
+        {
+            while (clock.ElapsedMilliseconds < 14000) { lock (gate) if (first2 >= 0) break; Wait(100); }
+            bool right = first2 >= 9900 && first2 < 12000; if (!right) fail++; Console.WriteLine((right ? "ok   " : "FAIL ") + "blind from the start: waits 10 s for explorer, first place after " + first2 + " ms");
+            if (first2 >= 0) Check("blind from the start, then");
+        }
         finally { TaskbarWatcher.BlindForTests = false; w.Dispose(); }
         Console.WriteLine(fail == 0 ? "ALL OK" : fail + " FAILED"); return fail;
     }

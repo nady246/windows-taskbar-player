@@ -67,6 +67,23 @@ namespace TaskbarPlayer.Tests
             T.Ok(ReferenceEquals(Layout.Blind(left, small, 1.0, left.Start, new RectI(1601, 1032, 1920, 1080)), left), "blind: Start on the left, nothing moved: kept");
             p = Layout.Compute(Layout.Blind(left, small, 1.0, left.Start, new RectI(1540, 1032, 1920, 1080)));
             T.Ok(p.Mode == BarMode.Hidden || p.Rect.Right <= 1540, "blind: the notification area grew: not on top of it: " + p.Mode + " " + p.Rect);
+            // On a left aligned taskbar the apps lie between Start and the notification area: a changed clock or a new tray icon must not hide the player.
+            foreach (int x in new[] { 1590, 1610, 1540 })
+            {
+                var grown = Layout.Blind(left, small, 1.0, left.Start, new RectI(x, 1032, 1920, 1080)); p = Layout.Compute(grown);
+                T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= x && p.Rect.Left >= 1250, "blind, Start on the left, notification area now at " + x + ": between the apps and it: " + p.Mode + " " + p.Rect);
+                p = Layout.Compute(Layout.Blind(grown, small, 1.0, left.Start, smallTray));
+                T.Ok(p.Mode == BarMode.Full && p.Rect.Same(Layout.Compute(left).Rect), "blind, Start on the left, and back again: " + p.Mode + " " + p.Rect);
+            }
+            // A second taskbar that was never seen: its side is the one of the main taskbar, and without one nothing is guessed.
+            var start2 = new RectI(1100, 1032, 1145, 1080);
+            T.Ok(Layout.Blind(null, bar2, 1.0, start2, new RectI()) == null, "blind second taskbar from the start, side not known: nothing");
+            now = Layout.Blind(null, bar2, 1.0, start2, new RectI(), true); now.Monitor = mon2; p = Layout.Compute(now);
+            T.Ok(p.Mode == BarMode.Hidden || p.Rect.Left >= 1145, "blind second taskbar from the start, right to left: not on the apps: " + p.Mode + " " + p.Rect);
+            p = Layout.Compute(Layout.Blind(now, bar2, 1.0, new RectI(1050, 1032, 1095, 1080), new RectI(), true));
+            T.Ok(p.Mode == BarMode.Hidden || p.Rect.Left >= 1095, "blind second taskbar, right to left, Start moved: not on the apps: " + p.Mode + " " + p.Rect);
+            now = Layout.Blind(null, bar2, 1.0, new RectI(500, 1032, 545, 1080), new RectI(), false); now.Monitor = mon2; p = Layout.Compute(now);
+            T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 500 && p.Rect.Left >= 160, "blind second taskbar from the start, left to right: " + p.Mode + " " + p.Rect);
             // Nothing known from before, or from another size: room is kept for a widgets button that can't be seen.
             now = Layout.Blind(null, small, 1.0, new RectI(700, 1032, 745, 1080), smallTray); now.Monitor = new RectI(0, 0, 1920, 1080); p = Layout.Compute(now);
             T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 700 && p.Rect.Left >= 160, "blind from the start: beside Start, clear of a widgets button: " + p.Rect);
