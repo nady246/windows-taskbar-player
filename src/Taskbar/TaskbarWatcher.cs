@@ -141,7 +141,7 @@ namespace TaskbarPlayer
                 else
                 {
                     if (t.Snapshot == null && unchecked(Environment.TickCount - t.FoundAt) < StartingMs) return;          // explorer still starting
-                    t.Snapshot = Layout.Blind(t.Snapshot, bar, dpi / 96.0, ChildRect(hwnd, "Start"), ChildRect(hwnd, "TrayNotifyWnd"));      // looked at again on every tick
+                    t.Snapshot = Layout.Blind(t.Snapshot, bar, dpi / 96.0, ChildRect(hwnd, "Start"), ChildRect(hwnd, "TrayNotifyWnd"), primary ? null : MainTrayIsLeft());      // looked at again on every tick
                     if (t.Snapshot == null) return;
                 }
                 t.Dpi = dpi; t.BarRect = bar; t.ScannedAt = Environment.TickCount;
@@ -204,6 +204,15 @@ namespace TaskbarPlayer
             RectI r; IntPtr h = Native.FindWindowEx(taskbar, IntPtr.Zero, name, null);
             if (h == IntPtr.Zero || (name != "Start" && !Native.IsWindowVisible(h)) || !Native.GetWindowRect(h, out r)) return new RectI();
             return r;
+        }
+
+        /// <summary>True on a right to left Windows. A second taskbar has no native notification area to tell.</summary>
+        static bool? MainTrayIsLeft()
+        {
+            IntPtr main = Native.FindWindow("Shell_TrayWnd", null); if (main == IntPtr.Zero) return null;
+            RectI s = ChildRect(main, "Start"), t = ChildRect(main, "TrayNotifyWnd");
+            if (s.IsEmpty || t.IsEmpty) return null;
+            return t.Left + t.Right < s.Left + s.Right;
         }
 
         static RectI Union(RectI a, RectI b)

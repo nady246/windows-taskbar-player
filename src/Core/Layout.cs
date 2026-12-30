@@ -65,16 +65,25 @@ namespace TaskbarPlayer
         }
 
         /// <summary>What to believe while Windows doesn't list the taskbar buttons: only the native Start and, on the main taskbar, the notification area are known.
-        /// Returns the old snapshot when neither moved. Otherwise the side of the app buttons counts as taken. New app buttons that don't move Start can't be noticed.</summary>
-        public static TaskbarSnapshot Blind(TaskbarSnapshot old, RectI bar, double scale, RectI start, RectI tray)
+        /// Returns the old snapshot when neither moved. Otherwise the side of the app buttons counts as taken. New app buttons that don't move Start can't be noticed.
+        /// mainTrayIsLeft: the side of the main taskbar's notification area, for a second taskbar that was never seen whole.</summary>
+        public static TaskbarSnapshot Blind(TaskbarSnapshot old, RectI bar, double scale, RectI start, RectI tray, bool? mainTrayIsLeft = null)
         {
             if (start.IsEmpty || start.Left < bar.Left || start.Right > bar.Right) return old;
             bool same = old != null && old.Bar.Same(bar) && old.Scale == scale;
-            if (same && Near(start, old.Start) && (tray.IsEmpty || Near(tray, old.Tray))) return old;
-            bool trayIsLeft = !tray.IsEmpty ? Center(tray) < Center(start) : old != null && !old.Tray.IsEmpty && Center(old.Tray) < Center(old.Start);
+            bool still = same && Near(start, old.Start);
+            if (still && (tray.IsEmpty || Near(tray, old.Tray))) return old;
+            if (tray.IsEmpty && (old == null || old.Tray.IsEmpty) && mainTrayIsLeft == null) return old;      // which side the apps are on is not known
+            bool trayIsLeft = !tray.IsEmpty ? Center(tray) < Center(start) : old != null && !old.Tray.IsEmpty ? Center(old.Tray) < Center(old.Start) : mainTrayIsLeft.Value;
             if (tray.IsEmpty && same) tray = old.Tray;           // the clock of a second taskbar
             var s = new TaskbarSnapshot { Bar = bar, Scale = scale, Start = start, Tray = tray };
             if (old != null) s.Monitor = old.Monitor;
+            if (still)                                           // only the notification area changed: the app buttons are where they were
+            {
+                foreach (RectI o in old.Obstacles) if (o.Left < old.Tray.Left || o.Right > old.Tray.Right) s.Obstacles.Add(o);
+                s.Obstacles.Add(tray);
+                return s;
+            }
             bool widgets = old == null;                          // not known: may be there
             if (old != null)
                 foreach (RectI o in old.Obstacles)               // the widgets button, on the free side of Start
