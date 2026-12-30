@@ -84,6 +84,9 @@ namespace TaskbarPlayer.Tests
             T.Ok(p.Mode == BarMode.Hidden || p.Rect.Left >= 1095, "blind second taskbar, right to left, Start moved: not on the apps: " + p.Mode + " " + p.Rect);
             now = Layout.Blind(null, bar2, 1.0, new RectI(500, 1032, 545, 1080), new RectI(), false); now.Monitor = mon2; p = Layout.Compute(now);
             T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 500 && p.Rect.Left >= 160, "blind second taskbar from the start, left to right: " + p.Mode + " " + p.Rect);
+            var noClock = new TaskbarSnapshot { Bar = bar2, Monitor = mon2, Start = new RectI(700, 1032, 745, 1080) }; noClock.Obstacles.AddRange(new[] { noClock.Start, new RectI(745, 1032, 1100, 1080) });
+            T.Ok(ReferenceEquals(Layout.Blind(noClock, bar2, 1.0, noClock.Start, new RectI()), noClock), "blind second taskbar without a clock, nothing moved: kept");
+            T.Ok(Layout.Blind(noClock, bar2, 1.0, new RectI(500, 1032, 545, 1080), new RectI()) == null, "blind second taskbar without a clock, Start moved, side not known: nothing, not the old place");
             // Nothing known from before, or from another size: room is kept for a widgets button that can't be seen.
             now = Layout.Blind(null, small, 1.0, new RectI(700, 1032, 745, 1080), smallTray); now.Monitor = new RectI(0, 0, 1920, 1080); p = Layout.Compute(now);
             T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 700 && p.Rect.Left >= 160, "blind from the start: beside Start, clear of a widgets button: " + p.Rect);

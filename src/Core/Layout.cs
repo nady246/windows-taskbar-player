@@ -73,7 +73,7 @@ namespace TaskbarPlayer
             bool same = old != null && old.Bar.Same(bar) && old.Scale == scale;
             bool still = same && Near(start, old.Start);
             if (still && (tray.IsEmpty || Near(tray, old.Tray))) return old;
-            if (tray.IsEmpty && (old == null || old.Tray.IsEmpty) && mainTrayIsLeft == null) return old;      // which side the apps are on is not known
+            if (tray.IsEmpty && (old == null || old.Tray.IsEmpty) && mainTrayIsLeft == null) return null;      // which side the apps are on is not known
             bool trayIsLeft = !tray.IsEmpty ? Center(tray) < Center(start) : old != null && !old.Tray.IsEmpty ? Center(old.Tray) < Center(old.Start) : mainTrayIsLeft.Value;
             if (tray.IsEmpty && same) tray = old.Tray;           // the clock of a second taskbar
             var s = new TaskbarSnapshot { Bar = bar, Scale = scale, Start = start, Tray = tray };

@@ -258,7 +258,7 @@ namespace TaskbarPlayer
         {
             if (state == null) return;
             flyout.OpenAt(state, settings);
-            if (Media.Current != null && Media.Current.IsSpotify) LookAgain();
+            if (Media.Current != null && Media.Current.IsSpotify) { if (spotifyDelay.IsEnabled) { var t = Spotify.RefreshAsync(); } else LookAgain(); }      // a look that is due anyway keeps its time
         }
 
         /// <summary>The app was started again while running.</summary>
@@ -328,7 +328,7 @@ namespace TaskbarPlayer
                 return;
             }
             await Spotify.LikeAsync(delegate { return Media.Current; });
-            if (Spotify.Notice != null && from != null && !flyout.IsVisible) OpenFlyout(from.State, false);        // say why it failed
+            if (Spotify.Notice != null && from != null && !flyout.IsVisible && Media.Current != null && Media.Current.IsSpotify) OpenFlyout(from.State, false);        // say why it failed
         }
 
         public void Quit()
