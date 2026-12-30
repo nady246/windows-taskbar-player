@@ -13,7 +13,7 @@ namespace TaskbarPlayer
     /// <summary>Small builders and the light/dark/high-contrast colours, matched to the taskbar.</summary>
     static class Ui
     {
-        public const string Play = "\uE768", Pause = "\uE769", Next = "\uE893", Previous = "\uE892", Add = "\uE710", Check = "\uE73E",
+        public const string Play = "\uE768", Pause = "\uE769", Next = "\uE893", Previous = "\uE892", Heart = "\uEB51", HeartFill = "\uEB52", Check = "\uE73E",
             Close = "\uE8BB", Gear = "\uE713", Note = "\uE8D6", Back = "\uE72B", Forward = "\uE72A";
 
         public static void LoadStyles(Application app)
@@ -31,7 +31,7 @@ namespace TaskbarPlayer
             {
                 r["Fg"] = SystemColors.WindowTextBrush; r["Fg2"] = SystemColors.WindowTextBrush; r["Bg"] = SystemColors.WindowBrush;
                 r["Line"] = SystemColors.GrayTextBrush; r["Hover"] = new SolidColorBrush(Color.FromArgb(90, SystemColors.HighlightColor.R, SystemColors.HighlightColor.G, SystemColors.HighlightColor.B));
-                r["Card"] = SystemColors.WindowBrush; r["PurpleBg"] = SystemColors.WindowBrush; r["PurpleLine"] = SystemColors.HighlightBrush; return;
+                r["Heart"] = SystemColors.WindowTextBrush; r["Card"] = SystemColors.WindowBrush; r["PurpleBg"] = SystemColors.WindowBrush; r["PurpleLine"] = SystemColors.HighlightBrush; return;
             }
             bool light = false;
             try { light = Convert.ToInt32(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) ?? 0) != 0; }
@@ -39,6 +39,7 @@ namespace TaskbarPlayer
             r["Fg"] = light ? B(255, 26, 26, 26) : B(255, 255, 255, 255);
             r["Fg2"] = light ? B(255, 92, 92, 92) : B(255, 200, 200, 200);
             r["Bg"] = light ? B(255, 243, 243, 243) : B(255, 36, 36, 36);
+            r["Heart"] = light ? B(255, 200, 24, 66) : B(255, 255, 92, 122);
             r["Card"] = light ? B(255, 251, 251, 251) : B(255, 45, 45, 45);
             r["Line"] = light ? B(255, 205, 205, 205) : B(255, 84, 84, 84);
             r["Hover"] = light ? B(150, 255, 255, 255) : B(24, 255, 255, 255);
@@ -61,6 +62,14 @@ namespace TaskbarPlayer
         {
             if ((e.ToolTip as string) != name) e.ToolTip = name;
             AutomationProperties.SetName(e, name);
+        }
+
+        /// <summary>The heart button: empty, or filled and coloured when the song is in Liked Songs.</summary>
+        public static void Like(Button b, bool liked)
+        {
+            b.Content = liked ? HeartFill : Heart;
+            if (liked) b.SetResourceReference(Control.ForegroundProperty, "Heart"); else b.ClearValue(Control.ForegroundProperty);
+            Name(b, liked ? S.InLiked : S.AddLiked);
         }
 
         public static TextBlock Text(double size, bool strong, bool secondary)

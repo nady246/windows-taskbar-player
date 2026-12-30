@@ -1,4 +1,4 @@
-// The rules around "+" and Disconnect. Built against TaskbarPlayer.exe.
+// The rules around the heart and Disconnect. Built against TaskbarPlayer.exe.
 using System; using System.Collections.Generic; using System.Net; using System.Net.Http; using System.Threading; using System.Threading.Tasks;
 namespace TaskbarPlayer.Tests
 {
@@ -53,6 +53,101 @@ namespace TaskbarPlayer.Tests
             p = new Player { Order = new List<string> { "0", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); p.At = 1; await s.JumpAsync(Pick("0"), 0); T.Ok(p.Nexts == 0 && p.Played == null && s.Notice == null, "jump: that copy has just started by itself, nothing is touched");
         }
 
+        static async Task Hearts()
+        {
+            var one = Song("Intro", "One"); var other = Song("Other", "One");
+
+            // pressed: filled at once, confirmed only when Spotify says so
+            var hold = new TaskCompletionSource<bool>(); var w = new Web { PutHold = hold.Task }; var s = New(w, new Store()); await s.RefreshAsync();
+            bool seen = false; s.Changed += delegate { seen = s.IsLiked(one); };
+            T.Ok(!s.IsLiked(one) && !s.IsLiked(null), "heart: not saved stays empty");
+            Task like = s.LikeAsync(delegate { return one; });
+            T.Ok(s.IsLiked(one) && seen, "heart: filled and shown as soon as it is pressed");
+            while (w.Puts == 0) await Task.Delay(5);
+            T.Ok(s.IsLiked(one) && !s.IsSaved(one) && !s.IsLiked(other), "heart: pending like is liked, not yet saved, and only this song");
+            hold.SetResult(true); await like;
+            T.Ok(s.IsSaved(one) && s.IsLiked(one) && seen && s.Notice == null, "heart: success stays filled");
+
+            foreach (bool network in new[] { false, true })
+            {
+                w = new Web(); s = New(w, new Store()); await s.RefreshAsync();
+                if (network) w.NetworkDown = true; else w.PutStatus = HttpStatusCode.Forbidden;
+                bool last = true; s.Changed += delegate { last = s.IsLiked(one); };
+                await s.LikeAsync(delegate { return one; });
+                T.Ok(!s.IsLiked(one) && !last && s.Notice != null && s.Notice.Error == (network ? SpotifyError.Network : SpotifyError.Forbidden), "heart: failed like goes back to empty (network " + network + ")");
+            }
+
+            // every early return empties it again, and says so
+            w = new Web { Uri = "spotify:episode:5" }; s = New(w, new Store()); bool shownFilled = true; s.Changed += delegate { shownFilled = s.IsLiked(one); };
+            await s.LikeAsync(delegate { return one; }); T.Ok(!s.IsLiked(one) && !shownFilled, "heart: nothing to add, empty again");
+            w = new Web { QueueStatus = HttpStatusCode.BadGateway }; s = New(w, new Store()); shownFilled = true; s.Changed += delegate { shownFilled = s.IsLiked(one); };
+            await s.LikeAsync(delegate { return one; }); T.Ok(!s.IsLiked(one) && !shownFilled, "heart: queue failed, empty again");
+            w = new Web { Title = "Old" }; s = New(w, new Store()); NowPlaying cur = one; w.OnQueue = delegate { cur = other; }; shownFilled = true; s.Changed += delegate { shownFilled = s.IsLiked(one); };
+            await s.LikeAsync(delegate { return cur; }); T.Ok(!s.IsLiked(one) && !shownFilled && w.Puts == 0, "heart: song changed before adding, empty again");
+            w = new Web(); s = New(w, new Store()); int asks = 0;
+            await s.LikeAsync(delegate { if (asks++ > 0) throw new InvalidOperationException("x"); return Song("Nope", "One"); });
+            T.Ok(!s.IsLiked(Song("Nope", "One")) && s.Notice != null, "heart: an unexpected error empties it and does not throw");
+
+            // the song changes while the like is on its way
+            hold = new TaskCompletionSource<bool>(); w = new Web { PutHold = hold.Task }; s = New(w, new Store()); await s.RefreshAsync();
+            like = s.LikeAsync(delegate { return one; }); while (w.Puts == 0) await Task.Delay(5);
+            s.TrackChanged(); w.Title = "Other"; w.Uri = "spotify:track:2"; await s.RefreshAsync();
+            T.Ok(!s.IsLiked(other) && s.Knows(other), "heart: song changed during the like, the new one is empty");
+            hold.SetResult(true); await like;
+            T.Ok(!s.IsLiked(other) && s.Knows(other), "heart: the old like ending does not touch the new song");
+
+            // two likes at once
+            hold = new TaskCompletionSource<bool>(); w = new Web { PutHold = hold.Task }; s = New(w, new Store()); await s.RefreshAsync();
+            like = s.LikeAsync(delegate { return one; }); while (w.Puts == 0) await Task.Delay(5);
+            await s.LikeAsync(delegate { return one; });
+            w.PutStatus = HttpStatusCode.Forbidden; hold.SetResult(true); await like;
+            T.Ok(s.IsLiked(one) && s.IsSaved(one), "heart: a second like of the song that succeeded stays filled");
+            hold = new TaskCompletionSource<bool>(); w = new Web { PutHold = hold.Task }; s = New(w, new Store()); await s.RefreshAsync();
+            like = s.LikeAsync(delegate { return one; }); while (w.Puts == 0) await Task.Delay(5);
+            w.PutStatus = HttpStatusCode.Forbidden; await s.LikeAsync(delegate { return one; });
+            T.Ok(s.IsLiked(one), "heart: one like ending does not clear the other that is still on its way");
+            hold.SetResult(true); await like; T.Ok(!s.IsLiked(one), "heart: both refused, empty");
+
+            // an older "not saved" answer arriving after the like
+            var savedHold = new TaskCompletionSource<bool>(); w = new Web { SavedHold = savedHold.Task }; s = New(w, new Store()); bool asked = false; w.OnSavedAsked = delegate { asked = true; };
+            Task refresh = s.RefreshAsync(); while (!asked) await Task.Delay(5);
+            await s.LikeAsync(delegate { return one; }); savedHold.SetResult(true); await refresh;
+            T.Ok(s.IsSaved(one) && s.Knows(one), "heart: an answer asked for before the like does not empty it");
+
+            // filled from the start
+            w = new Web { Saved = true }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(s.IsLiked(one) && s.IsSaved(one) && s.Knows(one) && w.Puts == 0, "heart: already in Liked Songs, filled without adding");
+            w = new Web(); s = New(w, new Store()); await s.RefreshAsync(); T.Ok(!s.IsLiked(one) && s.Knows(one), "heart: known not to be saved");
+            T.Ok(!s.Knows(other) && !s.Knows(null), "knows: not about another song");
+            w = new Web { SavedStatus = HttpStatusCode.BadGateway }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(!s.Knows(one) && s.Error == null && s.CheckError != null, "knows: the saved check failed");
+            w.SavedStatus = HttpStatusCode.OK; w.Saved = true; await s.RefreshAsync(); T.Ok(s.Knows(one) && s.IsLiked(one) && s.CheckError == null, "knows: the next look fills it");
+            w = new Web { SavedStatus = (HttpStatusCode)429 }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(s.CheckError != null && s.CheckError.Error == SpotifyError.RateLimited, "knows: a rate limit on the check is remembered");
+            foreach (string uri in new[] { "spotify:episode:5", "spotify:local:a:b:c:1" })
+            {
+                w = new Web { Uri = uri }; s = New(w, new Store()); await s.RefreshAsync(); T.Ok(s.Knows(one) && !s.IsLiked(one), "knows: not a track, nothing more to ask (" + uri + ")");
+            }
+
+            hold = new TaskCompletionSource<bool>(); w = new Web { PutHold = hold.Task }; s = New(w, new Store()); await s.RefreshAsync();
+            like = s.LikeAsync(delegate { return one; }); while (w.Puts == 0) await Task.Delay(5);
+            s.Disconnect(); T.Ok(!s.IsLiked(one) && !s.Knows(one), "heart: disconnect clears");
+            hold.SetResult(true); await like; T.Ok(!s.IsLiked(one), "heart: stays empty when the old like ends");
+        }
+
+        static void Retries()
+        {
+            Func<SpotifyError, SpotifyException> err = delegate(SpotifyError e) { return new SpotifyException(e); };
+            T.Eq(3, SpotifyService.RetryAfter(0, true, false, null), "retry: first after 3 s");
+            T.Eq(6, SpotifyService.RetryAfter(1, true, false, null), "retry: then after 6 s");
+            T.Eq(0, SpotifyService.RetryAfter(2, true, false, null), "retry: then stops");
+            T.Eq(0, SpotifyService.RetryAfter(0, false, false, null), "retry: not when disconnected");
+            T.Eq(0, SpotifyService.RetryAfter(0, true, true, null), "retry: not when known");
+            T.Eq(3, SpotifyService.RetryAfter(0, true, false, err(SpotifyError.Network)), "retry: after a network failure");
+            foreach (SpotifyError e in new[] { SpotifyError.AuthExpired, SpotifyError.BadClientId, SpotifyError.RateLimited, SpotifyError.NotConnected })
+                T.Eq(0, SpotifyService.RetryAfter(0, true, false, err(e)), "retry: not on " + e);
+        }
+
         sealed class Store : ITokenStore
         {
             public string Json = "{\"clientId\":\"c\",\"access\":\"a\",\"refresh\":\"r\",\"scope\":\"user-modify-playback-state\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(1).Ticks + "\"}";
@@ -60,16 +155,16 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues, Puts; public Task PutHold, SavedHold; public Action OnSavedAsked; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
                 if (NetworkDown && !u.Contains("/api/token")) throw new HttpRequestException("down");
-                if (m.Method == HttpMethod.Put) { if (PutStatus == HttpStatusCode.OK) Added.Add(System.Uri.UnescapeDataString(u.Substring(u.IndexOf("uris=") + 5))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
+                if (m.Method == HttpMethod.Put) { Puts++; if (PutHold != null && Puts == 1) await PutHold; if (PutStatus == HttpStatusCode.OK) Added.Add(System.Uri.UnescapeDataString(u.Substring(u.IndexOf("uris=") + 5))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
                 if (u.Contains("/api/token") && NewTokens != null) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(NewTokens) };
                 if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"" + TokenError + "\"}") };
                 if (u.Contains("/contains") && SavedStatus != HttpStatusCode.OK) return new HttpResponseMessage(SavedStatus) { Content = new StringContent("") };
-                if (u.Contains("/contains")) body = Saved ? "[true]" : "[false]";
+                if (u.Contains("/contains")) { body = Saved ? "[true]" : "[false]"; if (OnSavedAsked != null) OnSavedAsked(); if (SavedHold != null) await SavedHold; }
                 else
                 {
                     if (QueueStatus != HttpStatusCode.OK)
@@ -262,6 +357,7 @@ namespace TaskbarPlayer.Tests
         {
             SettingsDefaults();
             await ConnectionLostTests();
+            await Hearts(); Retries();
             await Jumps(); await Address();
             var checkWeb = new Web(); var checkSvc = New(checkWeb, new Store());
             T.Ok(await checkSvc.CheckClientAsync("0123456789abcdef0123456789abcdef", CancellationToken.None), "service exposes CheckClientAsync");

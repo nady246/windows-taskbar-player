@@ -48,7 +48,7 @@ namespace TaskbarPlayer
             open = new Button { Style = Ui.Style("Btn"), Content = face, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             open.Click += delegate { app.ToggleFlyout(this, false); };
 
-            add = Ui.Icon(Ui.Add, S.AddLiked, 28, 32, delegate { app.Like(this); });
+            add = Ui.Icon(Ui.Heart, S.AddLiked, 28, 32, delegate { app.Like(this); });
             toggle = Ui.Icon(Ui.Pause, S.Pause, 30, 32, delegate { app.Media.Toggle(); });
             next = Ui.Icon(Ui.Next, S.Next, 30, 32, delegate { app.Media.Next(); });
             close = Ui.Icon(Ui.Close, S.CloseApp, 18, 32, delegate { if (pressed - entered > 250) app.Quit(); });     // a tap can't hit the X before it is seen
@@ -146,8 +146,7 @@ namespace TaskbarPlayer
             toggle.Content = playing ? Ui.Pause : Ui.Play; Ui.Name(toggle, playing ? S.Pause : S.Play);
             toggle.IsEnabled = n != null && n.CanToggle; next.IsEnabled = n != null && n.CanNext;
             add.Visibility = full && n != null && n.IsSpotify ? Visibility.Visible : Visibility.Collapsed;
-            bool liked = app.Spotify.IsSaved(n);
-            add.Content = liked ? Ui.Check : Ui.Add; Ui.Name(add, liked ? S.InLiked : S.AddLiked);
+            Ui.Like(add, app.Spotify.IsLiked(n));
         }
     }
 }

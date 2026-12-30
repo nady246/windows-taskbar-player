@@ -52,7 +52,7 @@ namespace TaskbarPlayer
             artist = Ui.Text(13, false, true); source = Ui.Text(11, false, true); source.Margin = new Thickness(0, 3, 0, 0);
             texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
             texts.Children.Add(title); texts.Children.Add(artist); texts.Children.Add(source);
-            add = Ui.Icon(Ui.Add, S.AddLiked, 34, 34, delegate { app.Like(null); });
+            add = Ui.Icon(Ui.Heart, S.AddLiked, 34, 34, delegate { app.Like(null); });
             var gear = Ui.Icon(Ui.Gear, S.SettingsTitle, 34, 34, delegate { ShowPage(true); });
             var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(add);
             var head = new Grid();
@@ -241,8 +241,7 @@ namespace TaskbarPlayer
             Ui.SetText(artist, n == null ? "" : n.Artist, left);
             Ui.SetText(source, n == null ? "" : n.AppName, left);
             add.Visibility = n != null && n.IsSpotify ? Visibility.Visible : Visibility.Collapsed;
-            bool liked = app.Spotify.IsSaved(n);
-            add.Content = liked ? Ui.Check : Ui.Add; Ui.Name(add, liked ? S.InLiked : S.AddLiked);
+            Ui.Like(add, app.Spotify.IsLiked(n));
             bool playing = n != null && n.Playing;
             toggle.Content = playing ? Ui.Pause : Ui.Play; Ui.Name(toggle, playing ? S.Pause : S.Play);
             toggle.IsEnabled = n != null && n.CanToggle; prev.IsEnabled = n != null && n.CanPrevious; next.IsEnabled = n != null && n.CanNext;

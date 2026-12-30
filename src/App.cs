@@ -20,7 +20,7 @@ namespace TaskbarPlayer
 {
     public sealed class App : Application
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         public Settings Settings { get; private set; }
         public MediaService Media { get; private set; }
@@ -33,6 +33,8 @@ namespace TaskbarPlayer
         GuideWindow guide;
         DispatcherTimer spotifyDelay, upkeep;
         string lastKey;
+        bool wasPlaying;
+        int looks, retries;                 // looks: counts the times the looking started over
         bool welcomeStarted, pendingRenew;
 
         [STAThread]
@@ -77,8 +79,8 @@ namespace TaskbarPlayer
             watcher.ForegroundChanged += delegate { flyout.ForegroundMoved(); };
             watcher.EnsureHooks(); watcher.Start();
 
-            spotifyDelay = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };     // Spotify's server lags behind the player
-            spotifyDelay.Tick += delegate { spotifyDelay.Stop(); var t = Spotify.RefreshAsync(); };
+            spotifyDelay = new DispatcherTimer();
+            spotifyDelay.Tick += delegate { LookNow(); };
             upkeep = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             upkeep.Tick += delegate { watcher.EnsureHooks(); };                              // explorer may have restarted
             upkeep.Start();
@@ -119,14 +121,43 @@ namespace TaskbarPlayer
 
         void MediaChanged()
         {
-            string key = Media.Current == null ? null : Media.Current.Key;
+            NowPlaying n = Media.Current;
+            string key = n == null ? null : n.Key;
+            bool playing = n != null && n.Playing, resumed = playing && !wasPlaying;
+            wasPlaying = playing;
             if (key != lastKey)
             {
                 lastKey = key; Spotify.TrackChanged();
-                if (Spotify.IsConnected && Media.Current != null && Media.Current.IsSpotify) { spotifyDelay.Stop(); spotifyDelay.Start(); }
+                if (Spotify.IsConnected && n != null && n.IsSpotify) LookSoon();
                 if (Settings.HideWhenIdle) Arrange();
             }
+            else if (resumed && n.IsSpotify && Spotify.IsConnected && !Spotify.Knows(n)) LookSoon();      // paused, Spotify may have answered nothing
             Refresh();
+        }
+
+        /// <summary>Spotify's server lags behind the player.</summary>
+        void LookSoon()
+        {
+            looks++; retries = 0;
+            spotifyDelay.Stop(); spotifyDelay.Interval = TimeSpan.FromSeconds(1.5); spotifyDelay.Start();
+        }
+
+        /// <summary>Asks about the song on screen, and again later while the heart still has no answer.</summary>
+        async void LookNow()
+        {
+            spotifyDelay.Stop();
+            int mine = looks;
+            try
+            {
+                await Spotify.RefreshAsync();
+                NowPlaying n = Media.Current;
+                if (mine != looks || n == null || !n.IsSpotify) return;
+                int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Knows(n), Spotify.Error ?? Spotify.CheckError);
+                if (seconds == 0) return;
+                retries++;
+                spotifyDelay.Interval = TimeSpan.FromSeconds(seconds); spotifyDelay.Start();
+            }
+            catch (Exception e) { Log.Write("spotify look", e); }
         }
 
         void Refresh()
@@ -287,7 +318,7 @@ namespace TaskbarPlayer
 
         public async void Like(BarWindow from)
         {
-            if (Media.Current == null || !Media.Current.IsSpotify || Spotify.IsSaved(Media.Current)) return;
+            if (Media.Current == null || !Media.Current.IsSpotify || Spotify.IsLiked(Media.Current)) return;
             if (!Spotify.IsConnected)
             {
                 ConnectSpotify(from != null ? from.State : (flyout.Anchor ?? Primary()));

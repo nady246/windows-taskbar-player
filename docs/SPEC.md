@@ -26,6 +26,8 @@ Rules (DIP values are multiplied by Scale):
 6. Top/Bottom = the bar's. OpensUp = bar centre is in the lower half of Monitor.
 7. The rect never overlaps an obstacle and never leaves the bar. Obstacles overlapping Start or lying outside the bar must not crash it.
 
+While Windows doesn't list the taskbar buttons (UI Automation finds no Start), `Layout.Blind` updates the last snapshot from the native `Start` and `TrayNotifyWnd` child windows. If nothing moved the old snapshot is kept; otherwise the side of the app buttons counts as taken.
+
 ## Spotify/SpotifyClient.cs
 ```csharp
 public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
@@ -49,5 +51,6 @@ public sealed class SpotifyClient {
 - GET https://api.spotify.com/v1/me/player/queue -> currently_playing, queue[] (tracks: name, artists[].name, album.images[]; episodes: name, show.name, images[]). Smallest image with width >= 64, else first. Null/missing fields must not throw.
 - GET https://api.spotify.com/v1/me/library/contains?uris={escaped} -> [bool]
 - PUT https://api.spotify.com/v1/me/library?uris={escaped} -> 200, no body
+- The bar and the panel show a heart button: empty = not in Liked Songs, pressing it saves the track and fills the heart; a track already saved shows a filled heart by itself. There is no remove.
 - Refresh 60 s before expiry and once on 401; one refresh at a time (SemaphoreSlim). Store a returned refresh_token, else keep the old one. invalid_grant => Clear() and AuthExpired. invalid_client => BadClientId. Network error/timeout/5xx => Network, tokens kept. 429 => RateLimited with Retry-After, never auto-retry; until that time passes, throw RateLimited without calling the server. 403 => Forbidden.
 - Token JSON holds clientId, access, refresh, expiresUtc. Never log tokens. JSON through System.Web.Script.Serialization.JavaScriptSerializer. 15 s HTTP timeout. ConfigureAwait(false) everywhere.

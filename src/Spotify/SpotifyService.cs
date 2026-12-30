@@ -14,6 +14,7 @@ namespace TaskbarPlayer
         public List<QueueItem> Queue { get; private set; }
         public SpotifyException Error { get; private set; }
         public SpotifyException Notice { get; private set; }      // why the last click did nothing
+        public SpotifyException CheckError { get; private set; }  // why the Liked Songs check has no answer; the queue is still good
         public string JumpingTo { get; private set; }                // the song the user picked in the queue, while on the way to it
         public bool Loading { get; private set; }
         public bool Connecting { get { return connecting != null; } }
@@ -26,6 +27,8 @@ namespace TaskbarPlayer
         QueueItem current;
         string savedUri; bool saved; int savedAt, generation, track;
         Task running; int askedTrack; bool again;       // again: the song changed after the request on its way was asked for
+        readonly List<string> liking = new List<string>();      // songs (NowPlaying.Key) being added; one entry per click on its way
+        string addedUri; int added;                             // the last song added, and how many were
 
         public SpotifyService() : this(new SpotifyClient(new DpapiTokenStore(), new HttpClientHandler { AllowAutoRedirect = false }, delegate { return DateTime.UtcNow; })) { }
         public SpotifyService(SpotifyClient client) { this.client = client; }
@@ -44,6 +47,20 @@ namespace TaskbarPlayer
 
         /// <summary>True only when Spotify confirmed that this exact track is in Liked Songs.</summary>
         public bool IsSaved(NowPlaying n) { return saved && Matches(n) && current.Uri == savedUri; }
+
+        /// <summary>What the heart shows: saved, or being saved right now.</summary>
+        public bool IsLiked(NowPlaying n) { return IsSaved(n) || (n != null && n.IsSpotify && liking.Contains(n.Key)); }
+
+        /// <summary>True when there is nothing more to ask about this song.</summary>
+        public bool Knows(NowPlaying n) { return Matches(n) && (!IsTrack(current.Uri) || current.Uri == savedUri); }
+
+        /// <summary>Seconds until the next look at a song that is still not known, or 0 to stop looking.</summary>
+        public static int RetryAfter(int attempt, bool connected, bool knows, SpotifyException error)
+        {
+            if (!connected || knows || IsLost(error)) return 0;
+            if (error != null && (error.Error == SpotifyError.RateLimited || error.Error == SpotifyError.NotConnected)) return 0;
+            return attempt == 0 ? 3 : attempt == 1 ? 6 : 0;
+        }
 
         bool Matches(NowPlaying n)
         {
@@ -84,16 +101,16 @@ namespace TaskbarPlayer
                 QueueResult q = await client.GetQueueAsync(CancellationToken.None);
                 if (g != generation) return;                    // disconnected meanwhile
                 if (t == track) current = q.Current;
-                Queue = q.Items; Error = null;
+                Queue = q.Items; Error = null; CheckError = null;
                 if (current != null && current.Uri != null && current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal) 
                     && (current.Uri != savedUri || unchecked(Environment.TickCount - savedAt) > 30000))
                 {
                     string uri = current.Uri;
-                    bool now;
+                    bool now; int before = added;
                     try { now = await client.IsSavedAsync(uri, CancellationToken.None); }
-                    catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected) throw; if (g == generation) Works(); return; }     // the queue is good without the check mark
+                    catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected) throw; if (g == generation) { CheckError = e; Works(); } return; }     // the queue is good without the heart
                     if (g != generation) return;
-                    saved = now; savedUri = uri; savedAt = Environment.TickCount;
+                    if (added == before || addedUri != uri) { saved = now; savedUri = uri; savedAt = Environment.TickCount; }      // added meanwhile: this answer is old
                 }
                 Works();
             }
@@ -115,17 +132,42 @@ namespace TaskbarPlayer
         {
             Notice = null;
             NowPlaying wanted = shown(); int g = generation;
+            if (wanted == null) return;
+            string key = wanted.Key;
+            bool notify = false;
+            try
+            {
+                liking.Add(key); Raise();                       // the heart fills as soon as it is pressed
+                notify = await Add(wanted, shown, g);
+            }
+            catch (Exception e) { Log.Write("spotify like", e); if (g == generation) Notice = new SpotifyException { Error = SpotifyError.Unknown }; }
+            finally { if (g == generation) liking.Remove(key); }      // Disconnect has emptied the list already
+            Raise();
+            if (notify) RaiseLost();
+        }
+
+        /// <summary>The work of LikeAsync. True when the connection has just broken.</summary>
+        async Task<bool> Add(NowPlaying wanted, Func<NowPlaying> shown, int g)
+        {
             for (int i = 0; i < 3 && !Matches(wanted); i++)
             {
                 if (i > 0) await Task.Delay(1000);              // Spotify's server is a little behind the player
                 await RefreshAsync();
-                if (g != generation || shown() == null || shown().Key != wanted.Key) return;      // the song changed: add nothing
-                if (Error != null) { Notice = Error; Raise(); return; }
+                if (g != generation || shown() == null || shown().Key != wanted.Key) return false;      // the song changed: add nothing
+                if (Error != null) { Notice = Error; return false; }
             }
-            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(SpotifyError.NoMatch); Raise(); return; }
+            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(SpotifyError.NoMatch); return false; }
             string uri = current.Uri;
             bool connected = IsConnected, notify = false;
-            try { await client.SaveAsync(uri, CancellationToken.None); if (g == generation) { savedUri = uri; saved = true; savedAt = Environment.TickCount; } }
+            try
+            {
+                await client.SaveAsync(uri, CancellationToken.None);
+                if (g == generation)
+                {
+                    addedUri = uri; added++;
+                    if (current == null || current.Uri == uri) { savedUri = uri; saved = true; savedAt = Environment.TickCount; }     // not over what is known about a newer song
+                }
+            }
             catch (SpotifyException e)
             {
                 if (g == generation)
@@ -134,9 +176,7 @@ namespace TaskbarPlayer
                     if (connected && IsLost(e)) notify = Broke();
                 }
             }
-            catch (Exception e) { Log.Write("spotify like", e); Notice = new SpotifyException { Error = SpotifyError.Unknown }; }
-            Raise();
-            if (notify) RaiseLost();
+            return notify;
         }
 
         /// <summary>
@@ -247,7 +287,7 @@ namespace TaskbarPlayer
 
         public void Disconnect()
         {
-            generation++; track++; CancelConnect(); client.Disconnect(); NeedsRepair = false; Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; Raise();
+            generation++; track++; CancelConnect(); client.Disconnect(); NeedsRepair = false; Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; CheckError = null; liking.Clear(); Raise();
         }
     }
 }
