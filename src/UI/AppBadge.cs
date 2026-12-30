@@ -353,7 +353,7 @@ namespace TaskbarPlayer
                 for (int i = 0; i < parts; i++)
                 {
                     double a = i * step, b = a + step * 1.3, mid = a + step / 2;       // a little over the next part, or the gaps show
-                    double shine = Shine(Math.Sin((behind ? 180 - mid - spun : mid - spun) * Math.PI / 180));
+                    double shine = Shine(Math.Sin((behind ? 180 - mid - spun : mid - spun) * Math.PI / 180) * (rIn + rOut) / 2 / rOut);      // as RingBrush has it in the middle of the ring
                     double x = Seen(rOut, (rIn + rOut) / 2, rOut, mid, turn).X;
                     Color c = Melt(Tint.Mix(from.Ring, from.Arc, shine), Tint.Mix(to.Ring, to.Arc, shine), x);
                     var g = new StreamGeometry();

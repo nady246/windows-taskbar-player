@@ -37,6 +37,7 @@ namespace TaskbarPlayer
     public sealed class MediaService
     {
         public event Action Changed;
+        public event Action Skipped;           // next or previous was pressed here
         public NowPlaying Current { get; private set; }
         public List<PlayedItem> History { get; private set; }
         public List<KeyValuePair<string, string>> Players { get; private set; }     // id, display name
@@ -180,14 +181,29 @@ namespace TaskbarPlayer
             if (wantArt || !sameTrack || (n.Art == null && artKey != n.Key))
             {
                 Task<BitmapSource> loading = LoadArt(props.Thumbnail);
-                if (!sameTrack && await Task.WhenAny(loading, Task.Delay(400)) != loading && !dirtyArt) { n.Icon = IconOf(n.AppId); Publish(n); }      // a slow cover doesn't hold back the name
+                Action show = null; if (!sameTrack) show = delegate { n.Icon = IconOf(n.AppId); Publish(n); };
+                if (await WaitForCover(loading, 400, show, delegate { return dirtyArt; }, delegate { return Passed(n); })) { dirty = true; return; }      // skipped on: go straight to the song that plays now
                 BitmapSource art = await loading;
-                if (dirtyArt && await Passed(n)) { dirty = true; return; }      // skipped on: go straight to the song that plays now
                 if (art != null || !sameTrack) n.Art = art;
                 artKey = n.Key;
             }
             n.Icon = IconOf(n.AppId);
             Publish(n);
+        }
+
+        /// <summary>
+        /// Waits for a cover. A slow one doesn't hold back the name: after ms the song is shown without it.
+        /// True when the player told of a change (told) and is already at another song (passed), so this one is left out at once.
+        /// </summary>
+        public static async Task<bool> WaitForCover(Task loading, int ms, Action show, Func<bool> told, Func<Task<bool>> passed)
+        {
+            if (show != null && await Task.WhenAny(loading, Task.Delay(ms)) != loading)
+            {
+                if (told() && await passed()) return true;
+                show();
+            }
+            await loading;
+            return told() && await passed();
         }
 
         /// <summary>True when the player is already at another song, so this one was only on the way.</summary>
@@ -342,9 +358,10 @@ namespace TaskbarPlayer
 
         static async Task<bool> Copy(Stream from, Stream to) { await from.CopyToAsync(to); return true; }
 
+        void Skip() { var s = Skipped; if (s != null) s(); }
         public void Toggle() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TryTogglePlayPauseAsync().AsTask(); }); }
-        public void Next() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipNextAsync().AsTask(); }); }
-        public void Previous() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipPreviousAsync().AsTask(); }); }
+        public void Next() { Skip(); Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipNextAsync().AsTask(); }); }
+        public void Previous() { Skip(); Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipPreviousAsync().AsTask(); }); }
         public void Seek(TimeSpan t)
         {
             Send(delegate(GlobalSystemMediaTransportControlsSession s)

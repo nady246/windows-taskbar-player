@@ -25,7 +25,7 @@ namespace TaskbarPlayer
         readonly SpotifyClient client;
         CancellationTokenSource connecting;
         QueueItem current;
-        string savedUri; bool saved, asleep; int savedAt, generation, track;
+        string savedUri; bool saved, asleep; int savedAt, generation, track, moves;
         Task running; int askedTrack; bool again;       // again: the song changed after the request on its way was asked for
         readonly List<string> liking = new List<string>();      // songs (NowPlaying.Key) being added; one entry per click on its way
         string addedUri; int added;                             // the last song added, and how many were
@@ -99,6 +99,9 @@ namespace TaskbarPlayer
 
         /// <summary>What Spotify said about the previous song no longer counts.</summary>
         public void TrackChanged() { track++; current = null; if (JumpingTo == null) Notice = null; }
+
+        /// <summary>The user pressed next or previous on the player.</summary>
+        public void Moved() { moves++; }
 
         public Task RefreshAsync()
         {
@@ -222,30 +225,43 @@ namespace TaskbarPlayer
                 if (g != generation) return;
                 bool there = q.Current != null && q.Current.Uri == wanted.Uri && (!copy || Nearest(q.Items, wanted.Uri, position) < 0);           // it started by itself meanwhile
                 int at = there ? -1 : Nearest(q.Items, wanted.Uri, position);
-                bool once = q.Items.FindAll(delegate(QueueItem i) { return i.Uri == wanted.Uri; }).Count == 1 && (q.Current == null || q.Current.Uri != wanted.Uri);      // a playlist is started at the first copy of a song
-                string context = at > 0 && once ? await Place() : null;
+                bool known = OneCopy(q, wanted.Uri);              // a playlist is started at the first copy of a song
+                string context = at > 0 && known ? await Place() : null;
                 if (g != generation) return;
                 if (at == 0 || context != null)
                 {
+                    int t = track, m = moves; string from = q.Current == null ? null : q.Current.Uri, after = at + 1 < q.Items.Count ? q.Items[at + 1].Uri : null;
                     bool sent = false;
                     try
                     {
-                        if (at == 0) await client.NextAsync(CancellationToken.None); else await client.PlayInAsync(context, wanted.Uri, CancellationToken.None);
-                        sent = true; if (g != generation) return;
-                        there = await Arrived(q.Current == null ? null : q.Current.Uri, wanted.Uri, g);
+                        try { if (at == 0) await client.NextAsync(CancellationToken.None); else await client.PlayInAsync(context, wanted.Uri, CancellationToken.None); sent = true; }
+                        catch (SpotifyException e)
+                        {
+                            if (IsLost(e) || e.Error == SpotifyError.RateLimited || e.Error == SpotifyError.NotConnected || (at == 0 && e.Error != SpotifyError.Network)) throw;
+                            if (e.Error != SpotifyError.Network) context = null;        // a clear no: nothing to look for
+                        }
+                        if (g != generation) return;
+                        if (at == 0 || context != null)
+                        {
+                            string now = await Arrived(from, wanted.Uri, g);
+                            if (g != generation) return;
+                            there = now == wanted.Uri || moves != m || track - t > 1      // the user has gone on from there: never pulled back
+                                || (now == null || now == from ? track != t : now == after);      // the server is behind, but Windows saw the song change; or the song after it plays already
+                        }
                     }
                     catch (SpotifyException e)
                     {
-                        if (sent && !IsLost(e)) there = true;                // it was done, only the look at it failed: starting the song again would be heard
-                        else if (IsLost(e) || e.Error == SpotifyError.RateLimited || e.Error == SpotifyError.NotConnected || (at == 0 && e.Error != SpotifyError.Network)) throw;
+                        if (g != generation) return;
+                        if (!sent || IsLost(e)) throw;
+                        there = true;                       // it was done, only the look at it failed: starting the song again would be heard
                     }
-                    if (g != generation) return;
                 }
                 if (!there)
                 {
-                    if (!IsTrack(wanted.Uri)) throw new SpotifyException(SpotifyError.Unknown);     // only songs can be started directly
+                    string kind = Kind(wanted.Uri);
+                    if (kind == null) throw new SpotifyException(SpotifyError.Unknown);     // only songs and episodes can be started directly
                     var uris = new List<string> { wanted.Uri };
-                    for (int i = at + 1; i < q.Items.Count; i++) if (IsTrack(q.Items[i].Uri)) uris.Add(q.Items[i].Uri);
+                    for (int i = at + 1; i < q.Items.Count; i++) if (Kind(q.Items[i].Uri) == kind) uris.Add(q.Items[i].Uri);
                     await client.PlayAsync(uris, CancellationToken.None);
                 }
             }
@@ -270,23 +286,41 @@ namespace TaskbarPlayer
             catch (SpotifyException e) { if (IsLost(e) || e.Error == SpotifyError.NotConnected || e.Error == SpotifyError.RateLimited) throw; return null; }
         }
 
-        /// <summary>Two looks in a row must agree, because an old answer can show another song in passing. from: what played before.</summary>
-        async Task<bool> Arrived(string from, string uri, int g)
+        /// <summary>
+        /// What plays after a command: the wanted song as soon as it is seen, or another one after two looks in a row,
+        /// because an old answer can show another song in passing. Otherwise what was seen last. from: what played before.
+        /// </summary>
+        async Task<string> Arrived(string from, string uri, int g)
         {
             string last = null;
             for (int i = 0; i < 5; i++)
             {
                 await Task.Delay(Pause);
                 QueueResult now = await client.GetQueueAsync(CancellationToken.None);
-                if (g != generation) return false;
+                if (g != generation) return null;
                 string at = now.Current == null ? null : now.Current.Uri;
-                if (at != null && at == last && (at == uri || at != from)) return at == uri;       // there, or surely somewhere else
+                if (at == uri || (at != null && at == last && at != from)) return at;
                 last = at;
             }
-            return false;
+            return last;
+        }
+
+        /// <summary>
+        /// True when the playlist holds the song once, as far as the queue shows. On repeat a short album comes round again
+        /// inside the queue: when everything from the song on repeats at the same distance, it is the same copy.
+        /// </summary>
+        static bool OneCopy(QueueResult q, string uri)
+        {
+            var all = new List<string>(); all.Add(q.Current == null ? null : q.Current.Uri); foreach (QueueItem i in q.Items) all.Add(i.Uri);
+            int first = all.IndexOf(uri), second = first < 0 ? -1 : all.IndexOf(uri, first + 1);
+            if (second < 0) return first > 0;
+            int lap = second - first, start = all.Count - lap;
+            while (start > 0 && all[start - 1] == all[start - 1 + lap]) start--;
+            return start <= first && all.Count - lap - start > 1;      // one song alone may be there twice
         }
 
         static bool IsTrack(string uri) { return uri != null && uri.StartsWith("spotify:track:", StringComparison.Ordinal); }
+        static string Kind(string uri) { return IsTrack(uri) ? "track" : uri != null && uri.StartsWith("spotify:episode:", StringComparison.Ordinal) ? "episode" : null; }
 
         public int Pause = 700;                // ms between looks at the player; shorter in tests
 

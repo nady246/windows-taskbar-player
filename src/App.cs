@@ -84,7 +84,7 @@ namespace TaskbarPlayer
             upkeep = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             upkeep.Tick += delegate { watcher.EnsureHooks(); };                              // explorer may have restarted
             upkeep.Start();
-            Media.Changed += MediaChanged;
+            Media.Changed += MediaChanged; Media.Skipped += Spotify.Moved;
             Spotify.Changed += Refresh;
             Spotify.ConnectionLost += OnConnectionLost;
             SystemEvents.UserPreferenceChanged += OnPreference;

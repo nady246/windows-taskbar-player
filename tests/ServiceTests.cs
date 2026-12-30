@@ -8,23 +8,26 @@ namespace TaskbarPlayer.Tests
         sealed class Player : HttpMessageHandler
         {
             public List<string> Order = new List<string> { "0", "1", "2", "3", "2", "5" }; public int At, Nexts, Lag, Plays; public string Context = "spotify:playlist:p", Asked; public List<string> Heard = new List<string>(); public bool LostContext, StateDown; public HttpStatusCode ContextStatus = HttpStatusCode.NoContent; public string Played; public HttpStatusCode NextStatus = HttpStatusCode.NoContent; int seen; bool moved; public Action OnNext;
+            public bool Acts, Wrap; public string Hand; public Action<int> OnLook; int looks;      // Acts: does it, then answers with an error. Wrap: on repeat. Hand: a song queued by hand. OnLook: before the n-th look after a command
+            static string U(string x) { return x.Contains(":") ? x : "spotify:track:" + x; }
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(5); string u = m.RequestUri.AbsoluteUri;
-                if (m.Method == HttpMethod.Post) { Nexts++; if (NextStatus == HttpStatusCode.NoContent) { At++; Heard.Add(Order[At]); } seen = 0; if (OnNext != null) OnNext(); return new HttpResponseMessage(NextStatus); }
+                if (m.Method == HttpMethod.Post) { Nexts++; if (NextStatus == HttpStatusCode.NoContent || Acts) { At++; Heard.Add(Order[At]); } seen = 0; if (OnNext != null) OnNext(); return new HttpResponseMessage(NextStatus); }
                 if (m.Method == HttpMethod.Put)
                 {
                     string body = await m.Content.ReadAsStringAsync(); Plays++; if (OnNext != null) OnNext();
                     if (!body.Contains("context_uri")) { Played = body; return new HttpResponseMessage(HttpStatusCode.NoContent); }
-                    Asked = body; if (ContextStatus != HttpStatusCode.NoContent) return new HttpResponseMessage(ContextStatus);
-                    int to = Order.FindIndex(At + 1, delegate(string x) { return body.Contains("spotify:track:" + x + "\""); }); At = LostContext || to < 0 ? 1 : to; Heard.Add(Order[At]); seen = 0; moved = true;
-                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                    Asked = body; if (ContextStatus != HttpStatusCode.NoContent && !Acts) return new HttpResponseMessage(ContextStatus);
+                    int to = Order.FindIndex(Wrap ? 0 : At + 1, delegate(string x) { return body.Contains(U(x) + "\""); }); At = LostContext || to < 0 ? 1 : to; Heard.Add(Order[At]); seen = 0; moved = true;
+                    return new HttpResponseMessage(ContextStatus);
                 }
                 if (u.EndsWith("/me/player")) return StateDown ? new HttpResponseMessage(HttpStatusCode.BadGateway) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Context == null ? "{\"context\":null}" : "{\"context\":{\"type\":\"" + Context.Split(':')[1] + "\",\"uri\":\"" + Context + "\"}}") };
                 if (u.Contains("/contains")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[false]") };
-                int at = (Nexts > 0 || moved) && seen++ < Lag ? 0 : At; string q = "";
-                for (int i = at + 1; i < Order.Count; i++) q += (q == "" ? "" : ",") + "{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[i] + "\"}";
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"currently_playing\":{\"name\":\"n\",\"uri\":\"spotify:track:" + Order[at] + "\"},\"queue\":[" + q + "]}") };
+                if ((Nexts > 0 || moved) && OnLook != null) OnLook(++looks);
+                int at = (Nexts > 0 || moved) && seen++ < Lag ? 0 : At; string q = Hand == null ? "" : "{\"name\":\"n\",\"uri\":\"" + U(Hand) + "\"}";
+                for (int i = at + 1; i < (Wrap ? at + 21 : Order.Count); i++) q += (q == "" ? "" : ",") + "{\"name\":\"n\",\"uri\":\"" + U(Order[i % Order.Count]) + "\"}";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"currently_playing\":{\"name\":\"n\",\"uri\":\"" + U(Order[at]) + "\"},\"queue\":[" + q + "]}") };
             }
         }
         static SpotifyService With(Player p, Store s) { return new SpotifyService(new SpotifyClient(s, p, delegate { return DateTime.UtcNow; })) { Pause = 10 }; }
@@ -64,6 +67,39 @@ namespace TaskbarPlayer.Tests
             p = new Player(); s = With(p, new Store()); p.OnNext = delegate { s.Disconnect(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Plays == 1 && s.JumpingTo == null && !s.IsConnected, "jump: disconnect stops it");
             p = new Player { Order = new List<string> { "0", "1", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); await s.JumpAsync(Pick("0"), 1); T.Ok(p.Nexts == 0 && p.Asked == null && p.Played == "{\"uris\":[\"spotify:track:0\",\"spotify:track:3\"]}" && s.Notice == null, "jump: a later copy of the song that is playing");
             p = new Player { Order = new List<string> { "0", "0", "3" } }; s = With(p, new Store()); await s.RefreshAsync(); p.At = 1; await s.JumpAsync(Pick("0"), 0); T.Ok(p.Nexts == 0 && p.Played == null && s.Notice == null, "jump: that copy has just started by itself, nothing is touched");
+
+            // done, but the answer was lost: not started a second time
+            p = new Player { ContextStatus = HttpStatusCode.BadGateway, Acts = true }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 3 && p.Plays == 1 && p.Played == null && s.Notice == null, "jump: done but answered with an error, not started twice");
+            p = new Player { NextStatus = HttpStatusCode.BadGateway, Acts = true }; s = With(p, new Store()); await s.JumpAsync(Pick("1"), 0); T.Ok(p.At == 1 && p.Nexts == 1 && p.Plays == 0 && s.Notice == null, "jump: next done but answered with an error, not started again");
+
+            // the user goes on right after the jump: never pulled back
+            p = new Player(); s = With(p, new Store()); p.OnLook = delegate(int n) { if (n == 1) { p.At = 5; s.Moved(); } }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 5 && p.Plays == 1 && s.Notice == null, "jump: next pressed on the bar meanwhile, not pulled back");
+            p = new Player(); s = With(p, new Store()); p.OnLook = delegate(int n) { if (n == 1) { p.At = 5; s.TrackChanged(); s.TrackChanged(); } }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 5 && p.Plays == 1, "jump: skipped twice in Spotify itself, not pulled back");
+            p = new Player(); s = With(p, new Store()); p.OnLook = delegate(int n) { if (n == 1) p.At++; }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.At == 4 && p.Plays == 1, "jump: already at the song after it, not pulled back");
+            p = new Player { Lag = 99 }; s = With(p, new Store()); p.OnNext = delegate { s.TrackChanged(); }; await s.JumpAsync(Pick("3"), 2); T.Ok(p.Plays == 1 && s.Notice == null, "jump: the server stays behind but Windows saw the song change, not started twice");
+            p = new Player { Lag = 99 }; s = With(p, new Store()); await s.JumpAsync(Pick("3"), 2); T.Ok(p.Plays == 2 && p.Played != null, "jump: accepted and nothing happened anywhere, started directly");
+
+            // a short album on repeat comes round again inside the queue; that is not a second copy
+            var album = new List<string>(); for (int i = 0; i < 12; i++) album.Add("" + i);
+            foreach (string hand in new[] { null, "88" }) foreach (string id in new[] { "4", "10" }) { p = new Player { Order = album, Wrap = true, Hand = hand, Context = "spotify:album:a" }; s = With(p, new Store()); await s.JumpAsync(Pick(id), int.Parse(id) - (hand == null ? 1 : 0)); T.Ok(p.Asked != null && p.Played == null && p.Order[p.At] == id, "jump: album of 12 on repeat stays in the album (song " + id + ", queued by hand: " + (hand ?? "none") + ")"); }
+
+            // podcasts
+            var show = new List<string> { "spotify:episode:a", "spotify:episode:b", "spotify:episode:c", "7", "spotify:episode:d" }; var third = new QueueItem { Uri = "spotify:episode:c" };
+            p = new Player { Order = show, Context = "spotify:show:s" }; s = With(p, new Store()); await s.JumpAsync(third, 1); T.Ok(p.At == 2 && p.Plays == 1 && p.Asked != null && s.Notice == null, "jump: an episode further on, inside its podcast");
+            p = new Player { Order = show, Context = null }; s = With(p, new Store()); await s.JumpAsync(third, 1); T.Ok(p.Played == "{\"uris\":[\"spotify:episode:c\",\"spotify:episode:d\"]}" && s.Notice == null, "jump: an episode without a podcast is started directly: " + p.Played);
+        }
+
+        /// <summary>A slow cover: when the name is shown, and when the song is left out because the player has moved on.</summary>
+        static async Task Covers()
+        {
+            foreach (string way in new[] { "quick", "slow", "slow, told again about the same song", "slow, skipped on", "quick, skipped on", "slow, skipped on later" })
+            {
+                bool slow = way.StartsWith("slow"), again = way.Contains("again"), passed = way.EndsWith("on"), later = way.EndsWith("later"); int shown = 0, asked = 0;
+                var cover = new TaskCompletionSource<bool>(); if (!slow) cover.SetResult(true);
+                Task<bool> t = MediaService.WaitForCover(cover.Task, 20, delegate { shown++; if (later) { passed = true; } }, delegate { return again || passed; }, delegate { asked++; return Task.FromResult(passed); });
+                await Task.Delay(120); bool early = t.IsCompleted; if (slow) cover.TrySetResult(true); bool left = await t;
+                T.Ok(left == passed && shown == (slow && way != "slow, skipped on" ? 1 : 0) && early == (!slow || way == "slow, skipped on"), "cover: " + way);
+            }
         }
 
         static async Task Hearts()
@@ -409,7 +445,7 @@ namespace TaskbarPlayer.Tests
             SettingsDefaults();
             await ConnectionLostTests();
             await Hearts(); Retries();
-            await Jumps(); await Address();
+            await Jumps(); await Covers(); await Address();
             var checkWeb = new Web(); var checkSvc = New(checkWeb, new Store());
             T.Ok(await checkSvc.CheckClientAsync("0123456789abcdef0123456789abcdef", CancellationToken.None), "service exposes CheckClientAsync");
             var w = new Web(); var s = New(w, new Store()); var one = Song("Intro", "One");

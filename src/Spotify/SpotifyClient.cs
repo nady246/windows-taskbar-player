@@ -381,15 +381,15 @@ namespace TaskbarPlayer
 
         public Task NextAsync(CancellationToken ct) { return Call(HttpMethod.Post, "me/player/next", ct); }
 
-        /// <summary>The playlist or album that is playing, or null when there is none that can be started in the middle.</summary>
+        /// <summary>The playlist, album or podcast that is playing, or null when there is none that can be started in the middle.</summary>
         public async Task<string> GetContextAsync(CancellationToken ct)
         {
             var o = Json(await Call(HttpMethod.Get, "me/player", ct).ConfigureAwait(false)) as IDictionary<string, object>;
             var c = Get(o, "context") as IDictionary<string, object>; string type = Str(c, "type");
-            return type == "playlist" || type == "album" || type == "collection" ? Str(c, "uri") : null;      // collection: Liked Songs
+            return type == "playlist" || type == "album" || type == "show" || type == "collection" ? Str(c, "uri") : null;      // collection: Liked Songs
         }
 
-        /// <summary>Starts a playlist or an album at one of its songs.</summary>
+        /// <summary>Starts a playlist, an album or a podcast at one of its items.</summary>
         public Task PlayInAsync(string contextUri, string trackUri, CancellationToken ct)
         {
             return Call(HttpMethod.Put, "me/player/play", ct, new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "context_uri", contextUri }, { "offset", new Dictionary<string, object> { { "uri", trackUri } } } }));
