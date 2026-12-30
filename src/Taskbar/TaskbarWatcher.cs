@@ -30,6 +30,9 @@ namespace TaskbarPlayer
     {
         const int PollMs = 250, FullScanMs = 3000;
 
+        /// <summary>Tests only: act as if Windows stopped listing the taskbar buttons.</summary>
+        public static volatile bool BlindForTests;
+
         /// <summary>Raised on the watcher thread when something changed.</summary>
         public event Action<List<TaskbarState>> Changed;
         /// <summary>Another window came to the front. Raised on the UI thread.</summary>
@@ -132,10 +135,11 @@ namespace TaskbarPlayer
             if (scan)
             {
                 TaskbarSnapshot s = null;
-                try { s = Scan(t, bar); }
+                try { if (!BlindForTests || t.Snapshot == null) s = Scan(t, bar); else t.Start = null; }
                 catch (Exception e) { Log.Write("taskbar scan", e); }     // one taskbar must not stop the others
                 if (s != null) t.Snapshot = s;
                 else if (t.Snapshot == null) return;          // explorer still starting
+                else t.Snapshot = Layout.Blind(t.Snapshot, bar, dpi / 96.0, ChildRect(hwnd, "Start"), ChildRect(hwnd, "TrayNotifyWnd"));      // looked at again on every tick
                 t.Dpi = dpi; t.BarRect = bar; t.ScannedAt = Environment.TickCount;
             }
             t.Snapshot.Bar = bar; t.Snapshot.Monitor = mi.rcMonitor; t.Snapshot.Scale = dpi / 96.0;
@@ -182,12 +186,20 @@ namespace TaskbarPlayer
                 if (e.Cached.AutomationId == "StartButton") { t.Start = e; snap.Start = r; }
                 else if ((e.Cached.ClassName ?? "").StartsWith("SystemTray.", StringComparison.Ordinal)) tray = Union(tray, r);
             }
-            RectI wnd; IntPtr notify = Native.FindWindowEx(t.Hwnd, IntPtr.Zero, "TrayNotifyWnd", null);
-            if (notify != IntPtr.Zero && Native.IsWindowVisible(notify) && Native.GetWindowRect(notify, out wnd) && !wnd.IsEmpty) tray = Union(tray, wnd);
+            RectI wnd = ChildRect(t.Hwnd, "TrayNotifyWnd");
+            if (!wnd.IsEmpty) tray = Union(tray, wnd);
             snap.Tray = tray;
             if (!tray.IsEmpty) snap.Obstacles.Add(tray);
             t.StartRect = snap.Start;
             return t.Start == null ? null : snap;
+        }
+
+        /// <summary>A native part of the taskbar. The one of Start is never visible, but follows the button.</summary>
+        static RectI ChildRect(IntPtr taskbar, string name)
+        {
+            RectI r; IntPtr h = Native.FindWindowEx(taskbar, IntPtr.Zero, name, null);
+            if (h == IntPtr.Zero || (name != "Start" && !Native.IsWindowVisible(h)) || !Native.GetWindowRect(h, out r)) return new RectI();
+            return r;
         }
 
         static RectI Union(RectI a, RectI b)

@@ -19,6 +19,39 @@ namespace TaskbarPlayer.Tests
             RunRandomisedPropertyTest();
             RunPanelTests();
             RunBadgeTests();
+            RunBlindTests();
+        }
+
+        // Explorer's accessibility tree can go blank: only the native Start window and the notification area are known then.
+        private static void RunBlindTests()
+        {
+            var bar = new RectI(0, 1516, 2560, 1600); var tray = new RectI(1949, 1516, 2560, 1600); var widgets = new RectI(0, 1516, 60, 1600);
+            var full = new TaskbarSnapshot { Bar = bar, Monitor = new RectI(0, 0, 2560, 1600), Scale = 1.75, Start = new RectI(143, 1516, 222, 1600), Tray = tray };
+            full.Obstacles.AddRange(new[] { full.Start, tray, new RectI(222, 1516, 1846, 1600) });
+            T.Ok(Layout.Compute(full).Mode == BarMode.Mini, "blind: a full taskbar starts with the small player");
+            TaskbarSnapshot now = Layout.Blind(full, bar, 1.75, new RectI(450, 1516, 529, 1600), tray);
+            Placement p = Layout.Compute(now);
+            T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 450 && p.Rect.Left >= 0, "blind: Start moved away, the player follows it: " + p.Mode + " " + p.Rect);
+            T.Ok(ReferenceEquals(Layout.Blind(full, bar, 1.75, new RectI(142, 1516, 221, 1600), tray), full), "blind: Start did not move, everything known is kept");
+            T.Ok(ReferenceEquals(Layout.Blind(now, bar, 1.75, new RectI(450, 1516, 529, 1600), tray), now), "blind: the second blind look changes nothing");
+            T.Ok(ReferenceEquals(Layout.Blind(full, bar, 1.75, new RectI(), tray), full) && Layout.Blind(null, bar, 1.75, full.Start, tray) == null, "blind: without a native Start nothing is guessed");
+            T.Ok(ReferenceEquals(Layout.Blind(full, bar, 1.75, new RectI(5000, 1516, 5080, 1600), tray), full), "blind: a Start outside the taskbar is not believed");
+
+            full.Obstacles.Add(widgets);
+            p = Layout.Compute(Layout.Blind(full, bar, 1.75, new RectI(450, 1516, 529, 1600), tray));
+            T.Ok(p.Mode != BarMode.Hidden && p.Rect.Left >= widgets.Right, "blind: stays clear of the widgets button: " + p.Rect);
+            p = Layout.Compute(Layout.Blind(full, bar, 1.75, new RectI(66, 1516, 145, 1600), tray));
+            T.Ok(p.Mode == BarMode.Hidden, "blind: no room left of Start, and the app buttons are unknown: hidden, not on top of them: " + p.Rect);
+
+            var small = new RectI(0, 1032, 1920, 1080); var smallTray = new RectI(1600, 1032, 1920, 1080);        // the other monitor went away, scaling changed
+            now = Layout.Blind(full, small, 1.0, new RectI(700, 1032, 745, 1080), smallTray); now.Monitor = new RectI(0, 0, 1920, 1080);
+            p = Layout.Compute(now);
+            T.Ok(p.Mode == BarMode.Full && p.Rect.Right <= 700 && p.Rect.Top == 1032 && p.Rect.Bottom == 1080, "blind: new size and scaling, nothing from the old taskbar is used: " + p.Rect);
+
+            var rtl = new TaskbarSnapshot { Bar = bar, Monitor = full.Monitor, Scale = 1.75, Start = new RectI(2338, 1516, 2417, 1600), Tray = new RectI(0, 1516, 611, 1600) };
+            rtl.Obstacles.AddRange(new[] { rtl.Start, rtl.Tray, new RectI(714, 1516, 2338, 1600) });
+            p = Layout.Compute(Layout.Blind(rtl, bar, 1.75, new RectI(2031, 1516, 2110, 1600), rtl.Tray));
+            T.Ok(p.Mode == BarMode.Full && p.Rect.Left >= 2110 && p.Rect.Right <= 2560, "blind: right to left taskbar: " + p.Rect);
         }
 
         private static bool IsEmptyRect(RectI r)

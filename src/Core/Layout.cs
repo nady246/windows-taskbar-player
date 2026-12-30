@@ -64,6 +64,24 @@ namespace TaskbarPlayer
             return p ?? hidden;
         }
 
+        /// <summary>What to believe while Windows doesn't list the taskbar buttons: only Start and the notification area are known.
+        /// Returns the old snapshot when nothing moved. The side of the app buttons counts as taken.</summary>
+        public static TaskbarSnapshot Blind(TaskbarSnapshot old, RectI bar, double scale, RectI start, RectI tray)
+        {
+            if (old == null || start.IsEmpty || start.Left < bar.Left || start.Right > bar.Right) return old;
+            bool same = old.Bar.Same(bar) && old.Scale == scale;
+            if (same && Math.Abs(start.Left - old.Start.Left) <= 2 && Math.Abs(start.Right - old.Start.Right) <= 2) return old;      // the two sources round differently
+            bool trayIsLeft = !tray.IsEmpty && Center(tray) < Center(start);
+            var s = new TaskbarSnapshot { Bar = bar, Monitor = old.Monitor, Scale = scale, Start = start, Tray = tray };
+            if (same)
+                foreach (RectI o in old.Obstacles)               // the widgets button, on the free side of Start
+                    if (trayIsLeft ? o.Left >= old.Start.Right : o.Right <= old.Start.Left) s.Obstacles.Add(o);
+            s.Obstacles.Add(start);
+            if (!tray.IsEmpty) s.Obstacles.Add(tray);
+            s.Obstacles.Add(trayIsLeft ? new RectI(tray.Right, bar.Top, start.Left, bar.Bottom) : new RectI(start.Right, bar.Top, tray.IsEmpty ? bar.Right : tray.Left, bar.Bottom));
+            return s;
+        }
+
         static double Center(RectI r) { return (r.Left + (double)r.Right) / 2; }
 
         /// <summary>Places the flyout panel inside work minus gap; if larger than the space, keeps its top and left edges inside.</summary>
