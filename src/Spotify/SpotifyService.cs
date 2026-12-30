@@ -51,11 +51,11 @@ namespace TaskbarPlayer
         /// <summary>What the heart shows: saved, or being saved right now.</summary>
         public bool IsLiked(NowPlaying n) { return IsSaved(n) || (n != null && n.IsSpotify && liking.Contains(n.Key)); }
 
-        /// <summary>The last answer named no song and no queue, as after a long pause.</summary>
-        public bool Asleep { get { return asleep; } }
-
         /// <summary>True when there is nothing more to ask about this song.</summary>
         public bool Knows(NowPlaying n) { return Matches(n) && (!IsTrack(current.Uri) || current.Uri == savedUri); }
+
+        /// <summary>Known, and Spotify is awake. While it sleeps after a long pause its queue is empty, so once a song plays there is more to ask.</summary>
+        public bool Settled(NowPlaying n) { return Knows(n) && !(asleep && n.Playing); }
 
         /// <summary>Seconds until the next look at a song that is still not known, or 0 to stop looking.</summary>
         public static int RetryAfter(int attempt, bool connected, bool knows, SpotifyException error)

@@ -131,7 +131,7 @@ namespace TaskbarPlayer
                 if (Spotify.IsConnected && n != null && n.IsSpotify) LookSoon();
                 if (Settings.HideWhenIdle) Arrange();
             }
-            else if (resumed && n.IsSpotify && Spotify.IsConnected && (Spotify.Asleep || !Spotify.Knows(n))) LookSoon();      // paused, Spotify may have answered nothing
+            else if (resumed && n.IsSpotify && Spotify.IsConnected && !Spotify.Settled(n)) LookSoon();      // paused, Spotify may have answered nothing
             Refresh();
         }
 
@@ -155,7 +155,7 @@ namespace TaskbarPlayer
                 await Spotify.RefreshAsync();
                 NowPlaying n = Media.Current;
                 if (mine != looks || n == null || !n.IsSpotify) return;
-                int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Knows(n), Spotify.Error ?? Spotify.CheckError);
+                int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Settled(n), Spotify.Error ?? Spotify.CheckError);
                 if (seconds == 0) return;
                 retries++;
                 spotifyDelay.Interval = TimeSpan.FromSeconds(seconds); spotifyDelay.Start();

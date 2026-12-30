@@ -141,6 +141,9 @@ namespace TaskbarPlayer.Tests
             // after a long pause Spotify names no song at all
             w = new Web { Saved = true }; s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.RefreshAsync();
             T.Ok(s.IsLiked(one) && s.Knows(one), "asleep: a filled heart stays filled");
+            NowPlaying live = Song("Intro", "One"); live.Playing = true; one.Playing = false;
+            T.Ok(s.Settled(one) && !s.Settled(live), "asleep: asked again once the song plays, not while it is paused");
+            w.Asleep = false; await s.RefreshAsync(); T.Ok(s.Settled(live) && s.Queue.Count > 0, "asleep: the queue is back"); w.Asleep = true; await s.RefreshAsync();
             s.TrackChanged(); await s.RefreshAsync(); T.Ok(!s.IsLiked(other) && !s.Knows(other), "asleep: nothing is kept for the next song");
             w = new Web(); s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.LikeAsync(delegate { return one; });
             T.Ok(s.IsSaved(one) && w.Added.Count == 1 && w.Added[0] == "spotify:track:1" && s.Notice == null, "asleep: a song already known can still be added");

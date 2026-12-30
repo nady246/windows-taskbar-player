@@ -18,10 +18,12 @@ static class SwitchLive
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     static int fail; static void Ok(bool c, string n) { Console.WriteLine((c ? "ok   " : "FAIL ") + n); if (!c) fail++; }
 
-    [STAThread] static int Main()
+    [STAThread] static int Main(string[] a)
     {
+        if (a.Length > 0) { new Application().Run(new Window { Title = "another program", Width = 500, Height = 300, Content = new TextBox() }); return 0; }      // the user's program in the focus test
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         typeof(App).Assembly.GetType("TaskbarPlayer.Ui").GetMethod("LoadStyles").Invoke(null, new object[] { app });
         app.Startup += async delegate { try { await Run(app); } catch (Exception e) { Ok(false, e.ToString()); } app.Shutdown(); };
@@ -82,6 +84,23 @@ static class SwitchLive
                 Ok(panel.IsVisible, name + " " + turn + ": the panel stays open");
                 if (name == S.AllMonitors) Ok(bars.Count == (settings.AllMonitors ? 2 : 1), name + " " + turn + ": " + bars.Count + " player(s)");
             }
+
+        // the keyboard goes back to the user's program when the guide or the panel closes, not to a player
+        var p2 = System.Diagnostics.Process.Start(Assembly.GetExecutingAssembly().Location, "other");
+        try
+        {
+            for (int i = 0; i < 50 && p2.MainWindowHandle == IntPtr.Zero; i++) { await Task.Delay(100); p2.Refresh(); }
+            foreach (string what in new[] { "guide", "panel" })
+            {
+                panel.CloseIt(); SetForegroundWindow(p2.MainWindowHandle); await Task.Delay(400);
+                if (Front() != (uint)p2.Id) { RectI q; GetWindowRect(p2.MainWindowHandle, out q); SetCursorPos(q.Left + 200, q.Top + 12); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); await Task.Delay(400); }
+                Ok(Front() == (uint)p2.Id, what + ": another program has the keyboard first");
+                if (what == "guide") { var g = new GuideWindow(app); g.OpenExtra(one); await Task.Delay(700); Ok(Front() != (uint)p2.Id, "guide: takes the keyboard"); g.Close(); }
+                else { panel.OpenAt(one, true); await Task.Delay(700); Ok(Front() != (uint)p2.Id, "panel: takes the keyboard"); panel.CloseIt(); }
+                await Task.Delay(500); Ok(Front() == (uint)p2.Id, what + ": closing it gives the keyboard back");
+            }
+        }
+        finally { p2.Kill(); }
         panel.CloseIt(); panel.CloseForGood(); foreach (BarWindow x in bars.Values) x.Close();
     }
 }
