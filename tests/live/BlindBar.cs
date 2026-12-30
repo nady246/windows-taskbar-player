@@ -40,6 +40,9 @@ static class BlindBar
             TaskbarWatcher.BlindForTests = false; RectI end = Check("the list is back"); if (!end.Same(first)) { fail++; Console.WriteLine("FAIL not where it started"); }
         }
         finally { foreach (var f in fs) f.Close(); w.Dispose(); }
+        lock (gate) last = null; TaskbarWatcher.BlindForTests = true; w = new TaskbarWatcher(); w.Changed += delegate(List<TaskbarState> l) { foreach (var s in l) if (s.Primary) lock (gate) last = s; }; w.Start();
+        try { Wait(9000); bool early; lock (gate) early = last != null; if (early) fail++; Console.WriteLine((early ? "FAIL" : "ok  ") + " blind from the start: waits for explorer first"); Wait(1500); Check("blind from the start, after 10 s"); }
+        finally { TaskbarWatcher.BlindForTests = false; w.Dispose(); }
         Console.WriteLine(fail == 0 ? "ALL OK" : fail + " FAILED"); return fail;
     }
 }

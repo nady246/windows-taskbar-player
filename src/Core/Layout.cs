@@ -44,7 +44,7 @@ namespace TaskbarPlayer
     /// <summary>Decides where the player goes. Pure arithmetic, see docs/SPEC.md for the rules.</summary>
     public static class Layout
     {
-        const double Margin = 8, FullMin = 200, FullMax = 300, CompactWidth = 116, MiniWidth = 40;
+        const double Margin = 8, FullMin = 200, FullMax = 300, CompactWidth = 116, MiniWidth = 40, WidgetsWidth = 160;
 
         public static Placement Compute(TaskbarSnapshot s)
         {
@@ -64,23 +64,31 @@ namespace TaskbarPlayer
             return p ?? hidden;
         }
 
-        /// <summary>What to believe while Windows doesn't list the taskbar buttons: only Start and the notification area are known.
-        /// Returns the old snapshot when nothing moved. The side of the app buttons counts as taken.</summary>
+        /// <summary>What to believe while Windows doesn't list the taskbar buttons: only the native Start and, on the main taskbar, the notification area are known.
+        /// Returns the old snapshot when neither moved. Otherwise the side of the app buttons counts as taken. New app buttons that don't move Start can't be noticed.</summary>
         public static TaskbarSnapshot Blind(TaskbarSnapshot old, RectI bar, double scale, RectI start, RectI tray)
         {
-            if (old == null || start.IsEmpty || start.Left < bar.Left || start.Right > bar.Right) return old;
-            bool same = old.Bar.Same(bar) && old.Scale == scale;
-            if (same && Math.Abs(start.Left - old.Start.Left) <= 2 && Math.Abs(start.Right - old.Start.Right) <= 2) return old;      // the two sources round differently
-            bool trayIsLeft = !tray.IsEmpty && Center(tray) < Center(start);
-            var s = new TaskbarSnapshot { Bar = bar, Monitor = old.Monitor, Scale = scale, Start = start, Tray = tray };
-            if (same)
+            if (start.IsEmpty || start.Left < bar.Left || start.Right > bar.Right) return old;
+            bool same = old != null && old.Bar.Same(bar) && old.Scale == scale;
+            if (same && Near(start, old.Start) && (tray.IsEmpty || Near(tray, old.Tray))) return old;
+            bool trayIsLeft = !tray.IsEmpty ? Center(tray) < Center(start) : old != null && !old.Tray.IsEmpty && Center(old.Tray) < Center(old.Start);
+            if (tray.IsEmpty && same) tray = old.Tray;           // the clock of a second taskbar
+            var s = new TaskbarSnapshot { Bar = bar, Scale = scale, Start = start, Tray = tray };
+            if (old != null) s.Monitor = old.Monitor;
+            bool widgets = old == null;                          // not known: may be there
+            if (old != null)
                 foreach (RectI o in old.Obstacles)               // the widgets button, on the free side of Start
-                    if (trayIsLeft ? o.Left >= old.Start.Right : o.Right <= old.Start.Left) s.Obstacles.Add(o);
+                    if (trayIsLeft ? o.Left >= old.Start.Right : o.Right <= old.Start.Left) { if (same) s.Obstacles.Add(o); else widgets = true; }
+            int room = (int)Math.Round(WidgetsWidth * (scale > 0 ? scale : 1.0));
+            if (!same && widgets) s.Obstacles.Add(trayIsLeft ? new RectI(bar.Right - room, bar.Top, bar.Right, bar.Bottom) : new RectI(bar.Left, bar.Top, bar.Left + room, bar.Bottom));
             s.Obstacles.Add(start);
             if (!tray.IsEmpty) s.Obstacles.Add(tray);
-            s.Obstacles.Add(trayIsLeft ? new RectI(tray.Right, bar.Top, start.Left, bar.Bottom) : new RectI(start.Right, bar.Top, tray.IsEmpty ? bar.Right : tray.Left, bar.Bottom));
+            s.Obstacles.Add(trayIsLeft ? new RectI(bar.Left, bar.Top, start.Left, bar.Bottom) : new RectI(start.Right, bar.Top, bar.Right, bar.Bottom));
             return s;
         }
+
+        /// <summary>The two sources round differently.</summary>
+        static bool Near(RectI a, RectI b) { return Math.Abs(a.Left - b.Left) <= 2 && Math.Abs(a.Right - b.Right) <= 2; }
 
         static double Center(RectI r) { return (r.Left + (double)r.Right) / 2; }
 

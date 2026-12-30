@@ -28,7 +28,7 @@ namespace TaskbarPlayer
     /// </summary>
     public sealed class TaskbarWatcher : IDisposable
     {
-        const int PollMs = 250, FullScanMs = 3000;
+        const int PollMs = 250, FullScanMs = 3000, StartingMs = 10000;
 
         /// <summary>Tests only: act as if Windows stopped listing the taskbar buttons.</summary>
         public static volatile bool BlindForTests;
@@ -41,7 +41,7 @@ namespace TaskbarPlayer
         sealed class Tracked
         {
             public IntPtr Hwnd; public AutomationElement Start; public RectI StartRect, BarRect; public uint Dpi;
-            public TaskbarSnapshot Snapshot; public int ScannedAt; public bool Covered;
+            public TaskbarSnapshot Snapshot; public int ScannedAt, FoundAt; public bool Covered;
         }
 
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -129,17 +129,21 @@ namespace TaskbarPlayer
             uint dpi = Native.GetDpiForWindow(hwnd); if (dpi == 0) dpi = 96;
 
             Tracked t;
-            if (!tracked.TryGetValue(hwnd, out t)) { t = new Tracked { Hwnd = hwnd }; tracked[hwnd] = t; force = true; }
+            if (!tracked.TryGetValue(hwnd, out t)) { t = new Tracked { Hwnd = hwnd, FoundAt = Environment.TickCount }; tracked[hwnd] = t; force = true; }
             bool scan = force || t.Snapshot == null || t.Dpi != dpi || !t.BarRect.Same(bar)
                 || unchecked(Environment.TickCount - t.ScannedAt) > FullScanMs || !StartUnmoved(t);
             if (scan)
             {
                 TaskbarSnapshot s = null;
-                try { if (!BlindForTests || t.Snapshot == null) s = Scan(t, bar); else t.Start = null; }
+                try { if (!BlindForTests) s = Scan(t, bar); else t.Start = null; }
                 catch (Exception e) { Log.Write("taskbar scan", e); }     // one taskbar must not stop the others
                 if (s != null) t.Snapshot = s;
-                else if (t.Snapshot == null) return;          // explorer still starting
-                else t.Snapshot = Layout.Blind(t.Snapshot, bar, dpi / 96.0, ChildRect(hwnd, "Start"), ChildRect(hwnd, "TrayNotifyWnd"));      // looked at again on every tick
+                else
+                {
+                    if (t.Snapshot == null && unchecked(Environment.TickCount - t.FoundAt) < StartingMs) return;          // explorer still starting
+                    t.Snapshot = Layout.Blind(t.Snapshot, bar, dpi / 96.0, ChildRect(hwnd, "Start"), ChildRect(hwnd, "TrayNotifyWnd"));      // looked at again on every tick
+                    if (t.Snapshot == null) return;
+                }
                 t.Dpi = dpi; t.BarRect = bar; t.ScannedAt = Environment.TickCount;
             }
             t.Snapshot.Bar = bar; t.Snapshot.Monitor = mi.rcMonitor; t.Snapshot.Scale = dpi / 96.0;
