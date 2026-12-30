@@ -40,6 +40,11 @@ namespace TaskbarPlayer
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+        public delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW")] public static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+        [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+        [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+        public const int WH_CBT = 5, HCBT_ACTIVATE = 5;
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int cb);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int cb);

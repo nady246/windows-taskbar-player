@@ -131,6 +131,13 @@ namespace TaskbarPlayer.Tests
             T.Ok(s.IsSaved(heb) && w.Added.Count == 1 && s.Notice == null, "alphabets: can be added");
             w = new Web { Artist = "Omer Adam" }; s = New(w, new Store()); await s.RefreshAsync(); T.Ok(s.Knows(len("Intro", "עומר אדם", 181)) && !s.Knows(len("Intro", "Eden Hason", 182)), "alphabets: the other way round");
 
+            w = new Web { Title = "אהבה חולה", Artist = "פאר טסי" }; s = New(w, new Store()); int shownTimes = 0;
+            await s.LikeAsync(delegate { return len("אהבה חולה", "Peer Tasi", shownTimes++ == 0 ? 240 : 182); });
+            T.Ok(w.Added.Count == 1 && s.Notice == null, "alphabets: Windows still had the length of the song before when the heart was pressed");
+            w = new Web { Title = "אהבה חולה", Artist = "פאר טסי, עומר אדם" }; s = New(w, new Store()); await s.RefreshAsync();
+            T.Ok(s.Knows(len("אהבה חולה", "Peer Tasi, עומר אדם", 182)), "alphabets: only the first of two artists is in other letters");
+            T.Ok(!s.Knows(len("אהבה חולה", "אייל גולן, Omer Adam", 182)), "alphabets: another first artist in the same letters is not it");
+
             // after a long pause Spotify names no song at all
             w = new Web { Saved = true }; s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.RefreshAsync();
             T.Ok(s.IsLiked(one) && s.Knows(one), "asleep: a filled heart stays filled");

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -73,7 +74,18 @@ namespace TaskbarPlayer
             long ex = Native.GetWindowLongPtr(Handle, Native.GWL_EXSTYLE).ToInt64();
             Native.SetWindowLongPtr(Handle, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW));
             HwndSource.FromHwnd(Handle).AddHook(Hook);
+            players.Add(Handle); IntPtr mine = Handle; Closed += delegate { players.Remove(mine); };
+            if (guard == IntPtr.Zero) guard = Native.SetWindowsHookEx(Native.WH_CBT, Guard, IntPtr.Zero, Native.GetCurrentThreadId());
         }
+
+        // On a move to a screen with another scale WPF activates the window whatever its style says, which would take the keyboard from
+        // the user's program and close the panel. Windows asks this hook first.
+        static readonly HashSet<IntPtr> players = new HashSet<IntPtr>();
+        static readonly Native.HookProc Guard = delegate(int code, IntPtr w, IntPtr l)
+        {
+            return code == Native.HCBT_ACTIVATE && players.Contains(w) ? new IntPtr(1) : Native.CallNextHookEx(IntPtr.Zero, code, w, l);
+        };
+        static IntPtr guard;
 
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {

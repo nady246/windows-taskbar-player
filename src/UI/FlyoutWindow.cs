@@ -99,8 +99,7 @@ namespace TaskbarPlayer
             bar.Children.Add(Ui.Icon(S.He ? Ui.Forward : Ui.Back, S.Back, 34, 34, delegate { ShowPage(false); }));     // in Hebrew "back" points right
             var head2 = Ui.Text(15, true, false); head2.Text = S.SettingsTitle; head2.VerticalAlignment = VerticalAlignment.Center; head2.Margin = new Thickness(6, 0, 0, 0);
             bar.Children.Add(head2); settings.Children.Add(bar);
-            startup = Toggle(S.Startup, false, null);
-            startup.Click += delegate { SetStartup(startup.IsChecked == true); };
+            startup = Toggle(S.Startup, false, delegate(bool v) { if (!showing) SetStartup(v); });
             settings.Children.Add(startup);
             startupNote = Ui.Text(12, false, true); startupNote.Text = S.StartupBlocked; startupNote.TextWrapping = TextWrapping.Wrap; startupNote.Visibility = Visibility.Collapsed;
             settings.Children.Add(startupNote);
@@ -202,10 +201,11 @@ namespace TaskbarPlayer
             if (toSettings) ShowStartup(await AutoStart.GetAsync());
         }
 
+        bool showing;       // the switch is moving to what Windows says, not by the user
         void ShowStartup(StartupTaskState? s)
         {
             startup.IsEnabled = s != null && s != StartupTaskState.DisabledByUser && s != StartupTaskState.DisabledByPolicy;
-            startup.IsChecked = s == StartupTaskState.Enabled || s == StartupTaskState.EnabledByPolicy;
+            showing = true; startup.IsChecked = s == StartupTaskState.Enabled || s == StartupTaskState.EnabledByPolicy; showing = false;
             if (s == StartupTaskState.EnabledByPolicy) startup.IsEnabled = false;
             startupNote.Visibility = s == StartupTaskState.DisabledByUser ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -434,7 +434,8 @@ namespace TaskbarPlayer
         static CheckBox Toggle(string text, bool on, Action<bool> changed)
         {
             var c = new CheckBox { Style = Ui.Style("Toggle"), Content = text, IsChecked = on };
-            if (changed != null) c.Click += delegate { changed(c.IsChecked == true); };
+            RoutedEventHandler h = delegate { changed(c.IsChecked == true); };
+            c.Checked += h; c.Unchecked += h;               // not Click: a screen reader flips the switch without one
             return c;
         }
 

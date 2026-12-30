@@ -131,7 +131,7 @@ namespace TaskbarPlayer
                 if (Spotify.IsConnected && n != null && n.IsSpotify) LookSoon();
                 if (Settings.HideWhenIdle) Arrange();
             }
-            else if (resumed && n.IsSpotify && Spotify.IsConnected && !Spotify.Knows(n)) LookSoon();      // paused, Spotify may have answered nothing
+            else if (resumed && n.IsSpotify && Spotify.IsConnected && (Spotify.Asleep || !Spotify.Knows(n))) LookSoon();      // paused, Spotify may have answered nothing
             Refresh();
         }
 

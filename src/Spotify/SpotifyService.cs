@@ -51,6 +51,9 @@ namespace TaskbarPlayer
         /// <summary>What the heart shows: saved, or being saved right now.</summary>
         public bool IsLiked(NowPlaying n) { return IsSaved(n) || (n != null && n.IsSpotify && liking.Contains(n.Key)); }
 
+        /// <summary>The last answer named no song and no queue, as after a long pause.</summary>
+        public bool Asleep { get { return asleep; } }
+
         /// <summary>True when there is nothing more to ask about this song.</summary>
         public bool Knows(NowPlaying n) { return Matches(n) && (!IsTrack(current.Uri) || current.Uri == savedUri); }
 
@@ -83,8 +86,8 @@ namespace TaskbarPlayer
         /// <summary>Spotify for Windows may write "Peer Tasi" where the server has the name in Hebrew. The same length is then the proof.</summary>
         static bool OtherLetters(QueueItem api, NowPlaying n)
         {
-            string first = (api.Artist ?? "").Split(',')[0];
-            return HasLetters(first, true) != HasLetters(n.Artist, true) && HasLetters(first, false) != HasLetters(n.Artist, false)
+            string first = (api.Artist ?? "").Split(',')[0], shown = (n.Artist ?? "").Split(',')[0];
+            return HasLetters(first, true) != HasLetters(shown, true) && HasLetters(first, false) != HasLetters(shown, false)
                 && api.Seconds > 0 && Math.Abs(api.Seconds - n.Duration.TotalSeconds) <= 2;
         }
 
@@ -173,6 +176,7 @@ namespace TaskbarPlayer
                 if (g != generation) return false;
                 NowPlaying n = shown();
                 if (n == null || n.Key != wanted.Key) { Notice = new SpotifyException(SpotifyError.SongChanged); return false; }      // add nothing, and say so: the heart was already full
+                wanted = n;                                     // Windows may give the right length a moment after the name
                 if (Error != null) { Notice = Error; return false; }
             }
             if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(asleep && !Matches(wanted) ? SpotifyError.NoSong : SpotifyError.NoMatch); return false; }
