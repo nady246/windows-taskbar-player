@@ -32,7 +32,7 @@ While Windows doesn't list the taskbar buttons (UI Automation finds no Start), `
 ```csharp
 public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
 public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items; }
-public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect }
+public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect, SongChanged, NoSong }
 public sealed class SpotifyException : Exception { public SpotifyError Error; public int RetryAfterSeconds; }
 public interface ITokenStore { string Load(); void Save(string json); void Clear(); }
 public sealed class SpotifyClient {

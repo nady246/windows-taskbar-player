@@ -25,7 +25,7 @@ namespace TaskbarPlayer
         readonly SpotifyClient client;
         CancellationTokenSource connecting;
         QueueItem current;
-        string savedUri; bool saved; int savedAt, generation, track;
+        string savedUri; bool saved, asleep; int savedAt, generation, track;
         Task running; int askedTrack; bool again;       // again: the song changed after the request on its way was asked for
         readonly List<string> liking = new List<string>();      // songs (NowPlaying.Key) being added; one entry per click on its way
         string addedUri; int added;                             // the last song added, and how many were
@@ -102,7 +102,8 @@ namespace TaskbarPlayer
             {
                 QueueResult q = await client.GetQueueAsync(CancellationToken.None);
                 if (g != generation) return;                    // disconnected meanwhile
-                if (t == track) current = q.Current;
+                asleep = q.Current == null;
+                if (t == track && !asleep) current = q.Current;      // after a long pause Spotify names no song: what is known about this one stays
                 Queue = q.Items; Error = null; CheckError = null;
                 if (current != null && current.Uri != null && current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal) 
                     && (current.Uri != savedUri || unchecked(Environment.TickCount - savedAt) > 30000))
@@ -160,7 +161,7 @@ namespace TaskbarPlayer
                 if (n == null || n.Key != wanted.Key) { Notice = new SpotifyException(SpotifyError.SongChanged); return false; }      // add nothing, and say so: the heart was already full
                 if (Error != null) { Notice = Error; return false; }
             }
-            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(SpotifyError.NoMatch); return false; }
+            if (!Matches(wanted) || !current.Uri.StartsWith("spotify:track:", StringComparison.Ordinal)) { Notice = new SpotifyException(asleep && !Matches(wanted) ? SpotifyError.NoSong : SpotifyError.NoMatch); return false; }
             string uri = current.Uri;
             bool connected = IsConnected, notify = false;
             try

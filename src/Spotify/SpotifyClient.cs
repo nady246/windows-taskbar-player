@@ -15,7 +15,7 @@ namespace TaskbarPlayer
 {
     public sealed class QueueItem { public string Uri, Title, Artist, ImageUrl; }
     public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
-    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect, SongChanged }
+    public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect, SongChanged, NoSong }
 
     public sealed class SpotifyException : Exception
     {

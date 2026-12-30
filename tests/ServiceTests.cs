@@ -120,6 +120,16 @@ namespace TaskbarPlayer.Tests
             T.Ok(s.IsLiked(one) && s.IsSaved(one) && s.Knows(one) && w.Puts == 0, "heart: already in Liked Songs, filled without adding");
             w = new Web(); s = New(w, new Store()); await s.RefreshAsync(); T.Ok(!s.IsLiked(one) && s.Knows(one), "heart: known not to be saved");
             T.Ok(!s.Knows(other) && !s.Knows(null), "knows: not about another song");
+
+            // after a long pause Spotify names no song at all
+            w = new Web { Saved = true }; s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.RefreshAsync();
+            T.Ok(s.IsLiked(one) && s.Knows(one), "asleep: a filled heart stays filled");
+            s.TrackChanged(); await s.RefreshAsync(); T.Ok(!s.IsLiked(other) && !s.Knows(other), "asleep: nothing is kept for the next song");
+            w = new Web(); s = New(w, new Store()); await s.RefreshAsync(); w.Asleep = true; await s.LikeAsync(delegate { return one; });
+            T.Ok(s.IsSaved(one) && w.Added.Count == 1 && w.Added[0] == "spotify:track:1" && s.Notice == null, "asleep: a song already known can still be added");
+            w = new Web { Asleep = true }; s = New(w, new Store()); await s.LikeAsync(delegate { return one; });
+            T.Ok(!s.IsLiked(one) && w.Puts == 0 && s.Notice != null && s.Notice.Error.ToString() == "NoSong", "asleep: an unknown song is not added, and says why");
+            w.Asleep = false; await s.LikeAsync(delegate { return one; }); T.Ok(s.IsSaved(one) && s.Notice == null, "asleep: works once Spotify plays");
             w = new Web { SavedStatus = HttpStatusCode.BadGateway }; s = New(w, new Store()); await s.RefreshAsync();
             T.Ok(!s.Knows(one) && s.Error == null && s.CheckError != null, "knows: the saved check failed");
             w.SavedStatus = HttpStatusCode.OK; w.Saved = true; await s.RefreshAsync(); T.Ok(s.Knows(one) && s.IsLiked(one) && s.CheckError == null, "knows: the next look fills it");
@@ -162,7 +172,7 @@ namespace TaskbarPlayer.Tests
         }
         sealed class Web : HttpMessageHandler
         {
-            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues, Puts; public Task PutHold, SavedHold; public Action OnSavedAsked; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
+            public string Title = "Intro", Artist = "One", Uri = "spotify:track:1"; public bool Saved, NetworkDown, Asleep; public List<string> Added = new List<string>(); public Action OnQueue; public HttpStatusCode QueueStatus = HttpStatusCode.OK, PutStatus = HttpStatusCode.OK, SavedStatus = HttpStatusCode.OK; public int Queues, Puts; public Task PutHold, SavedHold; public Action OnSavedAsked; public string NewTokens, TokenError = "invalid_grant"; public Task Hold;
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
             {
                 await Task.Delay(20); string u = m.RequestUri.AbsoluteUri, body = "";
@@ -180,7 +190,7 @@ namespace TaskbarPlayer.Tests
                         if ((int)QueueStatus == 429) r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
                         return r;
                     }
-                    Queues++; body = "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold;
+                    Queues++; body = Asleep ? "{\"currently_playing\":null,\"queue\":[]}" : "{\"currently_playing\":{\"name\":\"" + Title + "\",\"uri\":\"" + Uri + "\",\"artists\":[{\"name\":\"" + Artist + "\"},{\"name\":\"Guest\"}]},\"queue\":[{\"name\":\"n\",\"uri\":\"spotify:track:9\"}]}"; if (OnQueue != null) OnQueue(); if (Hold != null && Queues == 1) await Hold;
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
             }
