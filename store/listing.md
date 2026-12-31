@@ -27,8 +27,9 @@ TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliat
 
 ### What's New (1.3.1)
 
-• The disc now turns more smoothly, also when the song changes, and uses less of the processor.
-• The player answers faster: play and pause show at once, and the panel opens without a delay the first time.
+• New volume button beside the heart in the panel that opens from the bar, for Spotify's own volume. Drag it up or down to change the volume, or click it to open a full slider. Needs the Spotify connection and a playing device that lets apps change its volume.
+• The disc turns over smoothly when the song changes, and the player uses less of the processor.
+• The player answers faster: play and pause show at once, and the panel opens faster the first time.
 
 ### Product Features
 
@@ -75,8 +76,9 @@ TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת 
 
 ### מה חדש (1.3.1)
 
-• הדיסק מסתובב חלק יותר, גם בהחלפת שיר, ומעמיס פחות על המעבד.
-• הנגן מגיב מהר יותר: ניגון והשהיה מוצגים מיד, והחלונית נפתחת בלי עיכוב גם בפעם הראשונה.
+• כפתור ווליום חדש ליד הלב בחלונית שנפתחת מהסרגל, לווליום של Spotify עצמו. גוררים אותו למעלה או למטה כדי לשנות את הווליום, או לוחצים כדי לפתוח סליידר מלא. נדרש חיבור ל-Spotify, ומכשיר ניגון שמאפשר לאפליקציות לשנות את הווליום שלו.
+• הדיסק מתהפך בצורה חלקה כשהשיר מתחלף, והנגן מעמיס פחות על המעבד.
+• הנגן מגיב מהר יותר: ניגון והשהיה מוצגים מיד, והחלונית נפתחת מהר יותר בפעם הראשונה.
 
 ### תכונות המוצר
 
