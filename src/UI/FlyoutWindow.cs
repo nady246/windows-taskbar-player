@@ -66,7 +66,7 @@ namespace TaskbarPlayer
             spot.MouseEnter += delegate { if (pull == null) { var t = app.Spotify.RefreshVolumeAsync(); } };      // it may have been changed in Spotify itself
             volume.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { pullable = CanPull; volumeSet = -1; pull = new VolumeDrag(mouseY(e), app.Spotify.Volume); var look = app.Spotify.VolumeOnItsWay; pullWait = look == null ? null : System.Threading.Tasks.Task.WhenAny(look, System.Threading.Tasks.Task.Delay(400)); };
             volume.PreviewMouseMove += delegate(object o, MouseEventArgs e) { PullVolume(e); };
-            volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && !pull.Moved) { pullWait = null; PullTo(mouseY(e)); } if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
+            volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && !pull.Moved) { var wait = pullWait; pullWait = null; if (wait != null && pullable) LatePull(pull, wait, mouseY(e)); else PullTo(mouseY(e)); } if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
             volume.LostMouseCapture += delegate { StopVolume(); };
             var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight }; row.Children.Add(add); row.Children.Add(spot);      // the volume is right of the heart in both languages
             gear.HorizontalAlignment = HorizontalAlignment.Right;
@@ -328,6 +328,14 @@ namespace TaskbarPlayer
         {
             VolumeDrag mine = pull; await pullWait;
             if (pull == mine && !mine.Moved) { pullWait = null; PullTo(pullY); }
+        }
+
+        /// <summary>Released before the real volume was known: the way moved is added to it once it comes. Less than a drag stays a click.</summary>
+        async void LatePull(VolumeDrag mine, System.Threading.Tasks.Task wait, double y)
+        {
+            mine.Move(y); if (!mine.Moved) return;
+            await wait; int now = app.Spotify.Volume;
+            if (pull == null && !sliding && CanPull && now >= 0) AskVolume(mine.Late(now));
         }
 
         void SlideVolume(MouseEventArgs e)

@@ -45,12 +45,15 @@ namespace TaskbarPlayer
     public sealed class VolumeDrag
     {
         const double Slack = 4;                                  // less than this is a click
-        int start; double from;
+        int start, way; double from;
         public bool Moved { get; private set; }
         public VolumeDrag(double y, int volume) { from = y; start = volume; }
 
         /// <summary>The real volume became known after the press: a drag that has not begun counts from it.</summary>
         public void Restart(int volume) { if (!Moved) start = volume; }
+
+        /// <summary>The volume for a drag that ended before the real volume was known.</summary>
+        public int Late(int volume) { return Math.Max(0, Math.Min(100, volume + way)); }
 
         /// <summary>The volume for the mouse at y.</summary>
         public int Move(double y)
@@ -58,7 +61,7 @@ namespace TaskbarPlayer
             if (!Moved)
             {
                 if (Math.Abs(y - from) < Slack) return start;
-                Moved = true; from += y > from ? Slack : -Slack;      // counts from here, so the first step is not a jump
+                Moved = true; from += y > from ? Slack : -Slack; way = (int)Math.Round(from - y);      // counts from here, so the first step is not a jump
             }
             double v = start + from - y, inside = Math.Max(0, Math.Min(100, v));
             from += inside - v;                                  // past an end: turning back works at once
