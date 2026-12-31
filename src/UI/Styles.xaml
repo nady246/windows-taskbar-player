@@ -80,6 +80,22 @@
     </ControlTemplate></Setter.Value></Setter>
   </Style>
 
+  <Style x:Key="SeekV" TargetType="Slider">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Orientation" Value="Vertical"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+      <Grid Width="24" Background="{DynamicResource Clear}">
+        <Track x:Name="PART_Track" Orientation="Vertical">
+          <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate>
+            <Grid Background="#01808080"><Rectangle Width="4" RadiusX="2" RadiusY="2" Fill="{DynamicResource Fg}"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+          <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate>
+            <Grid Background="#01808080"><Rectangle Width="4" RadiusX="2" RadiusY="2" Fill="{DynamicResource Line}"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+          <Track.Thumb><Thumb Focusable="False"><Thumb.Template><ControlTemplate><Ellipse Width="12" Height="12" Fill="{DynamicResource Fg}"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+        </Track>
+      </Grid>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
   <Style TargetType="ScrollBar">
     <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">

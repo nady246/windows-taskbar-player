@@ -1,0 +1,7 @@
+What's new in this version (English)
+
+• New volume button beside the heart, for Spotify's own volume. Drag it up or down to change the volume, or click it to open a full slider. Needs the Spotify connection and a playing device that lets apps change its volume.
+
+מה חדש בגרסה הזו (עברית)
+
+• כפתור ווליום חדש ליד הלב, לווליום של Spotify עצמו. גוררים אותו למעלה או למטה כדי לשנות את הווליום, או לוחצים כדי לפתוח סליידר מלא. נדרש חיבור ל-Spotify, ומכשיר ניגון שמאפשר לאפליקציות לשנות את הווליום שלו.

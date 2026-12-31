@@ -102,6 +102,99 @@ namespace TaskbarPlayer.Tests
             }
         }
 
+        /// <summary>The service lives on the UI thread: these run on a real one, so nothing here depends on luck with threads.</summary>
+        static void OnUi(Func<Task> test)
+        {
+            Exception failed = null;
+            var th = new Thread(delegate()
+            {
+                var d = System.Windows.Threading.Dispatcher.CurrentDispatcher; SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(d));
+                d.BeginInvoke(new Action(async delegate { try { await test(); } catch (Exception e) { failed = e; } d.InvokeShutdown(); }));
+                System.Windows.Threading.Dispatcher.Run();
+            });
+            th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join();
+            T.Ok(failed == null, "volume tests ran to the end: " + failed);
+        }
+
+        /// <summary>A pretend Spotify with a volume. Answer: what a PUT gets, by its number. Delay: how slow it is.</summary>
+        sealed class Speaker : HttpMessageHandler
+        {
+            public int Real = 40, Delay = 5, Most, Gets, Limit = 1; public List<int> Puts = new List<int>(); public List<int> Times = new List<int>(); public Func<int, HttpStatusCode> Answer; public string Reason, Device; public Task HoldPut, HoldGet; int now;
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
+            {
+                string u = m.RequestUri.AbsoluteUri;
+                if (u.Contains("/api/token")) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"n\",\"refresh_token\":\"m\",\"scope\":\"user-modify-playback-state\",\"expires_in\":3600}") };
+                if (m.Method == HttpMethod.Get) { Gets++; int seen = Real; string device = Device; if (HoldGet != null) await HoldGet; await Task.Delay(Delay); return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(device ?? "{\"device\":{\"supports_volume\":true,\"volume_percent\":" + seen + "}}") }; }
+                int v = int.Parse(u.Substring(u.IndexOf("volume_percent=") + 15)); Puts.Add(v); Times.Add(Environment.TickCount); int nr = Puts.Count;
+                now++; Most = Math.Max(Most, now);
+                if (HoldPut != null) await HoldPut; await Task.Delay(Delay); now--;
+                var code = Answer == null ? HttpStatusCode.NoContent : Answer(nr); if (code == HttpStatusCode.NoContent) Real = v;
+                var r = new HttpResponseMessage(code) { Content = new StringContent(Reason == null ? "" : "{\"error\":{\"reason\":\"" + Reason + "\"}}") };
+                if ((int)code == 429) r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(Limit));
+                return r;
+            }
+        }
+        static async Task<SpotifyService> Loud(Speaker p, Store st = null)
+        {
+            var s = new SpotifyService(new SpotifyClient(st ?? new Store(), p, delegate { return DateTime.UtcNow; })) { VolumePause = 40, VolumeSettle = 0 };
+            await s.RefreshVolumeAsync(); return s;
+        }
+        static async Task Quiet(SpotifyService s, Speaker p) { int n = -1; while (n != p.Puts.Count) { n = p.Puts.Count; await Task.Delay(150 + p.Delay); } }
+
+        static async Task Volumes()
+        {
+            var p = new Speaker(); var s = new SpotifyService(new SpotifyClient(new Store(), p, delegate { return DateTime.UtcNow; }));
+            s.SetVolume(10); T.Ok(p.Puts.Count == 0 && s.VolumeAccess == VolumeAccess.Unknown, "volume: nothing is sent before it is known");
+            s = await Loud(p); T.Ok(s.VolumeAccess == VolumeAccess.Ok && s.Volume == 40, "volume: read when asked");
+            int raised = 0; s.Changed += delegate { raised++; }; await s.RefreshVolumeAsync(); T.Ok(raised == 0 && p.Gets == 2, "volume: the same answer changes nothing on screen");
+            await Task.WhenAll(s.RefreshVolumeAsync(), s.RefreshVolumeAsync()); T.Ok(p.Gets == 3, "volume: two looks at once, one request");
+
+            // a drag over a slow server
+            p = new Speaker { Delay = 60 }; s = await Loud(p); raised = 0; s.Changed += delegate { raised++; }; bool follows = true;
+            for (int i = 1; i <= 50; i++) { s.SetVolume(40 + i); follows &= s.Volume == 40 + i; await Task.Delay(8); }
+            await Quiet(s, p);
+            T.Ok(follows && raised == 0, "volume: the screen follows every step at once, without redrawing the panel");
+            T.Ok(p.Puts.Count >= 2 && p.Puts.Count < 20 && p.Most == 1, "volume: 50 steps, few requests, never two at once: " + p.Puts.Count + ", " + p.Most);
+            T.Ok(p.Puts[p.Puts.Count - 1] == 90 && p.Real == 90 && s.Volume == 90, "volume: the last step always arrives");
+            bool rising = true, spaced = true; for (int i = 1; i < p.Puts.Count; i++) { rising &= p.Puts[i] > p.Puts[i - 1]; spaced &= p.Times[i] - p.Times[i - 1] >= 30; } T.Ok(rising && spaced, "volume: in order, none twice, and spaced");
+            int sent = p.Puts.Count; s.SetVolume(200); await Quiet(s, p); s.SetVolume(-3); await Quiet(s, p); T.Ok(p.Puts.Count == sent + 2 && p.Puts[sent] == 100 && p.Real == 0 && s.Volume == 0, "volume: stays between 0 and 100");
+
+            // refused: back to what Spotify last confirmed, and never a flood
+            p = new Speaker { Answer = delegate(int n) { return n == 1 ? HttpStatusCode.NoContent : HttpStatusCode.Forbidden; } }; s = await Loud(p); s.SetVolume(55); await Quiet(s, p);
+            s.SetVolume(70); T.Ok(s.Volume == 70, "volume: shown before the answer"); await Quiet(s, p);
+            T.Ok(s.Volume == 55 && s.Notice != null && s.Notice.Error == SpotifyError.Forbidden && s.VolumeAccess == VolumeAccess.Ok, "volume: no Premium, goes back and says so");
+            sent = p.Puts.Count; for (int i = 0; i < 40; i++) { s.SetVolume(60 + i % 7); await Task.Delay(5); } await Quiet(s, p); T.Ok(p.Puts.Count - sent < 15, "volume: refusals in a row don't flood: " + (p.Puts.Count - sent));
+            p.Answer = null; s.SetVolume(20); T.Ok(s.Notice == null, "volume: a new try clears the message"); await Quiet(s, p); T.Ok(s.Volume == 20 && p.Real == 20, "volume: works again");
+
+            foreach (string why in new[] { "404", "NO_ACTIVE_DEVICE", "VOLUME_CONTROL_DISALLOW", "DEVICE_NOT_CONTROLLABLE" })
+            {
+                bool code = why == "404"; p = new Speaker { Reason = code ? null : why, Answer = delegate { return code ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden; } }; s = await Loud(p); s.SetVolume(70); await Quiet(s, p);
+                T.Ok(s.Volume == 40 && s.Notice == null && s.VolumeAccess == (code || why == "NO_ACTIVE_DEVICE" ? VolumeAccess.NoDevice : VolumeAccess.Unsupported), "volume: " + why + ", the button says why");
+                s.SetVolume(80); T.Ok(p.Puts.Count == 1 && s.Volume == 40, "volume: " + why + ", nothing more is sent"); await s.RefreshVolumeAsync(); T.Ok(s.VolumeAccess == VolumeAccess.Ok, "volume: " + why + ", back when Spotify says so");
+            }
+
+            // told to wait: waits, then sends the newest
+            p = new Speaker { Answer = delegate(int n) { return n == 1 ? (HttpStatusCode)429 : HttpStatusCode.NoContent; } }; s = await Loud(p); s.SetVolume(50); await Task.Delay(100); s.SetVolume(66); await Task.Delay(500); int early = p.Puts.Count; await Task.Delay(700);
+            T.Ok(early == 1 && p.Puts.Count == 2 && p.Puts[1] == 66 && s.Volume == 66 && s.Notice == null, "volume: a short rate limit is waited out, then the newest value is sent");
+            p = new Speaker { Limit = 60, Answer = delegate { return (HttpStatusCode)429; } }; s = await Loud(p); s.SetVolume(50); await Quiet(s, p); T.Ok(p.Puts.Count == 1 && s.Volume == 40 && s.Notice != null && s.Notice.Error == SpotifyError.RateLimited, "volume: a long rate limit is not waited for");
+
+            // an answer that was asked for before the change
+            var hold = new TaskCompletionSource<bool>(); p = new Speaker(); s = await Loud(p); p.HoldGet = hold.Task; Task look = s.RefreshVolumeAsync(); s.SetVolume(80); await Quiet(s, p); hold.SetResult(true); await look; T.Ok(s.Volume == 80, "volume: an old answer doesn't move it back");
+            p.HoldGet = null; s.VolumeSettle = 5000; p.Real = 10; int gets = p.Gets; await s.RefreshVolumeAsync(); T.Ok(p.Gets == gets && s.Volume == 80, "volume: not asked right after a change"); s.VolumeSettle = 0; await s.RefreshVolumeAsync(); T.Ok(s.Volume == 10, "volume: asked later");
+            p.Device = "{\"device\":null}"; await s.RefreshVolumeAsync(); T.Ok(s.VolumeAccess == VolumeAccess.NoDevice, "volume: Spotify was closed");
+
+            // disconnected in the middle, and connected again before the old request ends
+            hold = new TaskCompletionSource<bool>(); p = new Speaker(); var st = new Store(); var client = new SpotifyClient(st, p, delegate { return DateTime.UtcNow; }); s = new SpotifyService(client) { VolumePause = 40, VolumeSettle = 0 }; await s.RefreshVolumeAsync();
+            p.HoldPut = hold.Task; s.SetVolume(70); while (p.Puts.Count == 0) await Task.Delay(5); s.Disconnect(); T.Ok(s.Volume == 0 && s.VolumeAccess == VolumeAccess.Unknown, "volume: disconnect clears it");
+            await client.ConnectAsync("id", Approve, CancellationToken.None); p.HoldPut = null; p.Real = 33; await s.RefreshVolumeAsync(); T.Ok(s.Volume == 33, "volume: read again on the new connection");
+            s.SetVolume(44); await Quiet(s, p); T.Ok(p.Real == 44 && s.Volume == 44, "volume: works while the old request still hangs"); hold.SetResult(true); await Task.Delay(80); T.Ok(s.Volume == 44 && s.Notice == null, "volume: the old request changes nothing");
+
+            var old = new Store(); old.Json = old.Json.Replace("user-modify-playback-state", "x"); p = new Speaker(); s = await Loud(p, old); s.SetVolume(70); T.Ok(!s.CanControl && p.Puts.Count == 0 && s.Volume == 40 && s.Notice.Error == SpotifyError.NeedsReconnect, "volume: older connection asks for approval");
+
+            // the look is the one that finds out the connection is broken
+            var w = new Web { TokenError = "invalid_grant" }; s = New(w, ExpiredStore()); int lost = 0; s.ConnectionLost += delegate { lost++; }; await Task.WhenAll(s.RefreshVolumeAsync(), s.RefreshAsync()); T.Ok(lost == 1 && s.NeedsRepair && !s.IsConnected, "volume: an expired connection found by the look is told, once");
+        }
+
         static async Task Hearts()
         {
             var one = Song("Intro", "One"); var other = Song("Other", "One");
@@ -446,6 +539,7 @@ namespace TaskbarPlayer.Tests
             await ConnectionLostTests();
             await Hearts(); Retries();
             await Jumps(); await Covers(); await Address();
+            OnUi(Volumes);
             var checkWeb = new Web(); var checkSvc = New(checkWeb, new Store());
             T.Ok(await checkSvc.CheckClientAsync("0123456789abcdef0123456789abcdef", CancellationToken.None), "service exposes CheckClientAsync");
             var w = new Web(); var s = New(w, new Store()); var one = Song("Intro", "One");

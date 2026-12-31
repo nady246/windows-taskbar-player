@@ -17,9 +17,14 @@ namespace TaskbarPlayer
     public sealed class QueueResult { public QueueItem Current; public List<QueueItem> Items = new List<QueueItem>(); }
     public enum SpotifyError { NotConnected, AuthExpired, Forbidden, RateLimited, Network, Cancelled, BadClientId, Unknown, NoMatch, NeedsReconnect, SongChanged, NoSong }
 
+    /// <summary>Whether the volume of what plays now can be changed. NoDevice: Spotify is asleep or closed. Unsupported: for example a phone.</summary>
+    public enum VolumeAccess { Unknown, Ok, NoDevice, Unsupported }
+    public sealed class VolumeInfo { public VolumeAccess Access; public int Percent; }
+
     public sealed class SpotifyException : Exception
     {
         public SpotifyError Error; public int RetryAfterSeconds;
+        public int Status; public string Reason;      // Spotify's own answer, when there was one
         public SpotifyException() { }
         public SpotifyException(SpotifyError e) : base("Spotify: " + e) { Error = e; }
     }
@@ -323,10 +328,9 @@ namespace TaskbarPlayer
 
         static SpotifyException Failure(Reply r)
         {
-            if (r.Status == 401) return new SpotifyException(SpotifyError.AuthExpired);
-            if (r.Status == 403) return new SpotifyException(SpotifyError.Forbidden);
-            if (r.Status == 429) return new SpotifyException(SpotifyError.RateLimited) { RetryAfterSeconds = r.RetryAfter };
-            return new SpotifyException(r.Status >= 500 ? SpotifyError.Network : SpotifyError.Unknown);
+            SpotifyError e = r.Status == 401 ? SpotifyError.AuthExpired : r.Status == 403 ? SpotifyError.Forbidden : r.Status == 429 ? SpotifyError.RateLimited
+                : r.Status >= 500 ? SpotifyError.Network : SpotifyError.Unknown;
+            return new SpotifyException(e) { Status = r.Status, RetryAfterSeconds = r.RetryAfter, Reason = Str(Get(Json(r.Body) as IDictionary<string, object>, "error") as IDictionary<string, object>, "reason") };
         }
 
         async Task<Reply> Send(HttpMethod method, string url, Dictionary<string, string> form, string bearer, CancellationToken ct, string json = null)
@@ -380,6 +384,23 @@ namespace TaskbarPlayer
         public Task SaveAsync(string trackUri, CancellationToken ct) { return Call(HttpMethod.Put, "me/library?uris=" + Uri.EscapeDataString(trackUri), ct); }
 
         public Task NextAsync(CancellationToken ct) { return Call(HttpMethod.Post, "me/player/next", ct); }
+
+        /// <summary>Spotify's own volume on the device that plays now.</summary>
+        public async Task<VolumeInfo> GetVolumeAsync(CancellationToken ct)
+        {
+            var o = Json(await Call(HttpMethod.Get, "me/player", ct).ConfigureAwait(false)) as IDictionary<string, object>;
+            var d = Get(o, "device") as IDictionary<string, object>;
+            if (d == null) return new VolumeInfo { Access = VolumeAccess.NoDevice };
+            object fixedVolume = Get(d, "supports_volume"), restricted = Get(d, "is_restricted"), v = Get(d, "volume_percent");
+            if ((fixedVolume is bool && !(bool)fixedVolume) || (restricted is bool && (bool)restricted) || !(v is int || v is long || v is double || v is decimal))
+                return new VolumeInfo { Access = VolumeAccess.Unsupported };
+            return new VolumeInfo { Access = VolumeAccess.Ok, Percent = (int)Math.Round(Math.Max(0, Math.Min(100, Number(d, "volume_percent")))) };
+        }
+
+        public Task SetVolumeAsync(int percent, CancellationToken ct)
+        {
+            return Call(HttpMethod.Put, "me/player/volume?volume_percent=" + Math.Max(0, Math.Min(100, percent)).ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+        }
 
         /// <summary>The playlist, album or podcast that is playing, or null when there is none that can be started in the middle.</summary>
         public async Task<string> GetContextAsync(CancellationToken ct)

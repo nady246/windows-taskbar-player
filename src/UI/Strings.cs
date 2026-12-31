@@ -48,6 +48,11 @@ namespace TaskbarPlayer
         public static string Unofficial { get { return P("אפליקציה לא רשמית, לא קשורה ל-Spotify או ל-Microsoft.", "Unofficial app, not affiliated with Spotify or Microsoft."); } }
         public static string Seek { get { return P("מיקום בשיר", "Position"); } }
 
+        public static string Volume { get { return P("ווליום Spotify", "Spotify volume"); } }
+        public static string VolumeHint(int n) { return P("ווליום Spotify: " + n + "%. גוררים למעלה או למטה, או לוחצים", "Spotify volume: " + n + "%. Drag up or down, or click"); }
+        public static string VolumeNoDevice { get { return P("מפעילים שיר ב-Spotify כדי לשנות את הווליום", "Play a song in Spotify to change its volume"); } }
+        public static string VolumeUnsupported { get { return P("המכשיר שמנגן עכשיו לא מאפשר לשנות את הווליום מכאן", "The device playing now doesn't let other apps change its volume"); } }
+
         // guide
         public static string Close { get { return P("סגירה", "Close"); } }
         public static string WelcomeTitle { get { return P("הנגן כאן, ליד כפתור Start", "Your player is here, beside Start"); } }
@@ -117,7 +122,7 @@ namespace TaskbarPlayer
                 case SpotifyError.Forbidden: return P("Spotify לא אישר את הבקשה. צריך Premium, וחשבון שמורשה באפליקציה שיצרת.", "Spotify refused. You need Premium and an account allowed in the app you created.");
                 case SpotifyError.RateLimited: return P("יותר מדי בקשות ל-Spotify. אפשר לנסות שוב מאוחר יותר.", "Too many requests to Spotify. Try again later.");
                 case SpotifyError.BadClientId: return BadClientId;
-                case SpotifyError.NeedsReconnect: return P("כדי לעבור לשיר מתוך התור, Spotify צריך אישור נוסף. מאשרים פעם אחת בדפדפן.", "To jump to a song in the queue, Spotify needs one more approval in the browser.");
+                case SpotifyError.NeedsReconnect: return P("כדי לעבור לשיר מתוך התור או לשנות ווליום, Spotify צריך אישור נוסף. מאשרים פעם אחת בדפדפן.", "To jump to a song in the queue or change the volume, Spotify needs one more approval in the browser.");
                 case SpotifyError.NoMatch: return P("Spotify לא זיהה את השיר הזה, אז הוא לא נוסף.", "Spotify didn't recognise this item, so it was not added.");
                 case SpotifyError.SongChanged: return P("השיר התחלף לפני שהספקנו להוסיף אותו, אז הוא לא נוסף.", "The song changed before it could be added, so it was not added.");
                 case SpotifyError.NoSong: return P("Spotify לא מדווח כרגע איזה שיר מתנגן, אז הוא לא נוסף. מפעילים את השיר ומנסים שוב.", "Spotify isn't saying which song is on right now, so it was not added. Play the song and try again.");

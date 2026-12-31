@@ -27,6 +27,8 @@ namespace TaskbarPlayer
         readonly TextBlock title, artist, source, elapsed, total, startupNote;
         readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
         readonly ScrollViewer scroll, settingsScroll;
+        readonly Button volume; readonly FrameworkElement volumeIcon; readonly TextBlock volumeNumber, volumePercent; readonly Border volumeCard; readonly Slider volumeSlide; readonly Grid pages;
+        VolumeDrag pull; bool pullable, sliding; int volumeSet = -1;      // pull: the button is held down. volumeSet: the last value asked for while the mouse is down
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         IntPtr previous; int openedAt;
         TaskbarState anchor; RectI work; bool seeking, dragging, filling; string listsKey, playersKey, spotifyKey;
@@ -54,7 +56,18 @@ namespace TaskbarPlayer
             texts.Children.Add(title); texts.Children.Add(artist); texts.Children.Add(source);
             add = Ui.Icon(Ui.Heart, S.AddLiked, 34, 34, delegate { app.Like(null); });
             var gear = Ui.Icon(Ui.Gear, S.SettingsTitle, 34, 34, delegate { ShowPage(true); });
-            var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(add);
+            volume = new Button { Width = 34, Height = 34, Style = Ui.Style("Icon") }; ToolTipService.SetShowOnDisabled(volume, true);
+            volumeIcon = Ui.VolumeIcon(); volume.Content = volumeIcon;
+            volumeNumber = Ui.Text(12, false, false); volumeNumber.FontFamily = FontFamily;
+            volume.Click += delegate { ClickVolume(); };
+            volume.MouseEnter += delegate { if (pull == null) { var t = app.Spotify.RefreshVolumeAsync(); } };      // it may have been changed in Spotify itself
+            volume.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { pullable = CanPull; volumeSet = -1; pull = new VolumeDrag(ScreenY(e), app.Spotify.Volume); };
+            volume.PreviewMouseMove += delegate(object o, MouseEventArgs e) { PullVolume(e); };
+            volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
+            volume.LostMouseCapture += delegate { StopVolume(); };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight }; row.Children.Add(add); row.Children.Add(volume);      // the volume is right of the heart in both languages
+            gear.HorizontalAlignment = HorizontalAlignment.Right;
+            var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(row);
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); head.ColumnDefinitions.Add(new ColumnDefinition()); head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(artHost); Grid.SetColumn(texts, 1); head.Children.Add(texts); Grid.SetColumn(side, 2); head.Children.Add(side);
@@ -114,7 +127,23 @@ namespace TaskbarPlayer
             about.Text = "TASKBAR PLAYER " + App.Version + ". " + S.Unofficial; settings.Children.Add(about);
             settingsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = settings, Focusable = false, Visibility = Visibility.Collapsed };
 
-            var pages = new Grid { Margin = new Thickness(16) }; pages.Children.Add(main); pages.Children.Add(settingsScroll);
+            // the full volume slider: lies over the panel, in a canvas, so that opening it never changes the panel's size
+            volumeSlide = new Slider { Style = Ui.Style("SeekV"), Maximum = 100, SmallChange = 2, LargeChange = 10, HorizontalAlignment = HorizontalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(volumeSlide, S.Volume);
+            volumePercent = Ui.Text(11, false, true); volumePercent.FlowDirection = FlowDirection.LeftToRight; volumePercent.HorizontalAlignment = HorizontalAlignment.Center; volumePercent.TextTrimming = TextTrimming.None; volumePercent.Margin = new Thickness(0, 4, 0, 0);
+            var inside = new DockPanel(); DockPanel.SetDock(volumePercent, Dock.Bottom); inside.Children.Add(volumePercent); inside.Children.Add(volumeSlide);
+            volumeCard = new Border { Width = 34, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(0, 8, 0, 6), Child = inside, Visibility = Visibility.Collapsed };
+            volumeCard.SetResourceReference(Border.BackgroundProperty, "Card"); volumeCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+            volumeSlide.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { e.Handled = true; volumeSlide.Focus(); volumeSet = -1; sliding = volumeSlide.CaptureMouse(); SlideVolume(e); };
+            volumeSlide.PreviewMouseMove += delegate(object o, MouseEventArgs e) { if (sliding) SlideVolume(e); };
+            volumeSlide.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (sliding) { e.Handled = true; StopVolume(); } };
+            volumeSlide.LostMouseCapture += delegate { StopVolume(); };
+            volumeSlide.ValueChanged += delegate { if (!filling) AskVolume((int)Math.Round(volumeSlide.Value)); };
+            var over = new Canvas(); over.Children.Add(volumeCard);
+
+            pages = new Grid { Margin = new Thickness(16) }; pages.Children.Add(main); pages.Children.Add(settingsScroll); pages.Children.Add(over);
+            pages.SizeChanged += delegate { PlaceVolume(); };
+            PreviewMouseDown += delegate(object o, MouseButtonEventArgs e) { if (!volumeCard.IsMouseOver && !volume.IsMouseOver) CloseVolume(); };
             Content = pages;
 
             handle = new WindowInteropHelper(this).EnsureHandle();
@@ -126,7 +155,7 @@ namespace TaskbarPlayer
             clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             clock.Tick += delegate { Tick(); };
             Deactivated += delegate { CloseIt(); };
-            PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; if (ShowsSettings) ShowPage(false); else CloseIt(); } };
+            PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; if (volumeCard.IsVisible) CloseVolume(); else if (ShowsSettings) ShowPage(false); else CloseIt(); } };
         }
 
         public void OpenAt(TaskbarState state, bool showSettings)
@@ -155,7 +184,7 @@ namespace TaskbarPlayer
         public void CloseIt()
         {
             if (!IsVisible) return;
-            clock.Stop(); keySeek.Stop(); seeking = dragging = false;
+            clock.Stop(); keySeek.Stop(); seeking = dragging = false; StopVolume(); CloseVolume();
             // give the keyboard back to the program that had it, or Windows hands it to the player on the taskbar
             IntPtr to = previous != IntPtr.Zero && Native.IsWindowVisible(previous) ? previous : Native.FindWindow("Shell_TrayWnd", null);
             if (Native.GetForegroundWindow() == handle) Native.SetForegroundWindow(to);
@@ -196,6 +225,7 @@ namespace TaskbarPlayer
 
         public async void ShowPage(bool toSettings)
         {
+            CloseVolume();
             main.Visibility = toSettings ? Visibility.Collapsed : Visibility.Visible;
             settingsScroll.Visibility = toSettings ? Visibility.Visible : Visibility.Collapsed;
             if (toSettings) ShowStartup(await AutoStart.GetAsync());
@@ -241,11 +271,96 @@ namespace TaskbarPlayer
             Ui.SetText(artist, n == null ? "" : n.Artist, left);
             Ui.SetText(source, n == null ? "" : n.AppName, left);
             add.Visibility = n != null && n.IsSpotify ? Visibility.Visible : Visibility.Collapsed;
-            Ui.Like(add, app.Spotify.IsLiked(n));
+            Ui.Like(add, app.Spotify.IsLiked(n)); UpdateVolume(n);
             bool playing = n != null && n.Playing;
             toggle.Content = playing ? Ui.Pause : Ui.Play; Ui.Name(toggle, playing ? S.Pause : S.Play);
             toggle.IsEnabled = n != null && n.CanToggle; prev.IsEnabled = n != null && n.CanPrevious; next.IsEnabled = n != null && n.CanNext;
             Tick(); FillPlayers(); FillLists(); FillSpotify();
+        }
+
+        // ---- volume ----
+
+        bool CanPull { get { return app.Spotify.IsConnected && app.Spotify.CanControl && app.Spotify.VolumeAccess == VolumeAccess.Ok; } }
+
+        /// <summary>The height of the mouse on the screen, not in the window: the panel can grow during a drag.</summary>
+        double ScreenY(MouseEventArgs e) { return PointToScreen(e.GetPosition(this)).Y / VisualTreeHelper.GetDpi(this).DpiScaleY; }
+
+        void UpdateVolume(NowPlaying n)
+        {
+            var sp = app.Spotify; bool can = CanPull, free = !sp.IsConnected || !sp.CanControl;      // free: a click leads to the approval
+            volume.Visibility = add.Visibility; volume.IsEnabled = can || free;
+            Ui.Name(volume, can ? S.VolumeHint(sp.Volume) : free ? S.Volume : sp.VolumeAccess == VolumeAccess.NoDevice ? S.VolumeNoDevice : sp.VolumeAccess == VolumeAccess.Unsupported ? S.VolumeUnsupported : S.Volume);
+            if (volumeSet >= 0 && (!can || sp.Volume != volumeSet)) StopVolume();      // Spotify refused it: the mouse lets go
+            if (!can || volume.Visibility != Visibility.Visible) CloseVolume();
+            if (pull == null && !sliding) ShowVolume(sp.Volume);
+        }
+
+        void ShowVolume(int v)
+        {
+            filling = true; volumeSlide.Value = v; filling = false;
+            volumePercent.Text = v + "%"; volumeNumber.Text = v.ToString();
+        }
+
+        void AskVolume(int v) { volumeSet = v; app.Spotify.SetVolume(v); ShowVolume(v); if (pull == null && !sliding) { volumeSet = -1; Ui.Name(volume, S.VolumeHint(v)); } }
+
+        void PullVolume(MouseEventArgs e)
+        {
+            if (pull == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { StopVolume(); return; }
+            PullTo(ScreenY(e));
+        }
+
+        void PullTo(double y)
+        {
+            int before = volumeSet >= 0 ? volumeSet : app.Spotify.Volume, v = pull.Move(y);
+            if (!pull.Moved || !pullable) return;
+            if (volume.Content != volumeNumber) { ShowVolume(v); volume.Content = volumeNumber; }
+            if (v != before) AskVolume(v);
+        }
+
+        void SlideVolume(MouseEventArgs e)
+        {
+            double h = volumeSlide.ActualHeight - 12; if (h <= 0) return;      // 12: the round handle
+            volumeSlide.Value = Math.Round(100 * Math.Max(0, Math.Min(1, 1 - (e.GetPosition(volumeSlide).Y - 6) / h)));
+        }
+
+        /// <summary>The mouse was released, or something took it away. The last value is already on its way.</summary>
+        void StopVolume()
+        {
+            pull = null; sliding = false; volumeSet = -1;
+            if (volume.Content != volumeIcon) volume.Content = volumeIcon;
+            if (volume.IsMouseCaptured) volume.ReleaseMouseCapture();
+            if (volumeSlide.IsMouseCaptured) volumeSlide.ReleaseMouseCapture();
+            ShowVolume(app.Spotify.Volume);
+            if (CanPull) Ui.Name(volume, S.VolumeHint(app.Spotify.Volume));
+        }
+
+        void ClickVolume()
+        {
+            var sp = app.Spotify;
+            if (!sp.IsConnected) { app.ConnectSpotify(anchor); return; }
+            if (!sp.CanControl) { sp.AskControl(); return; }
+            if (volumeCard.IsVisible) { CloseVolume(); return; }
+            if (!CanPull) return;
+            volumeCard.Visibility = Visibility.Visible; PlaceVolume(); UpdateLayout(); volumeSlide.Focus();
+            var t = sp.RefreshVolumeAsync();
+        }
+
+        void CloseVolume()
+        {
+            if (volumeCard.Visibility != Visibility.Visible) return;
+            bool back = volumeCard.IsKeyboardFocusWithin;
+            volumeCard.Visibility = Visibility.Collapsed;
+            if (back) volume.Focus();
+        }
+
+        /// <summary>Right under its button; shorter when the panel is.</summary>
+        void PlaceVolume()
+        {
+            if (volumeCard.Visibility != Visibility.Visible || !volume.IsVisible) return;
+            Rect r = volume.TransformToVisual(pages).TransformBounds(new Rect(0, 0, volume.ActualWidth, volume.ActualHeight));
+            Canvas.SetLeft(volumeCard, r.Left); Canvas.SetTop(volumeCard, r.Bottom + 2);
+            volumeCard.Height = Math.Max(60, Math.Min(132, pages.ActualHeight - r.Bottom - 2));
         }
 
         void Tick()

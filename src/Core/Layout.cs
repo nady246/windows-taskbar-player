@@ -41,6 +41,28 @@ namespace TaskbarPlayer
         public double Size, Inner, Icon, X, Y, Cover, CoverX, TotalWidth, TotalHeight;
     }
 
+    /// <summary>Changing the volume by dragging its button. y grows downwards, in device independent units on the screen; one unit is one percent.</summary>
+    public sealed class VolumeDrag
+    {
+        const double Slack = 4;                                  // less than this is a click
+        readonly int start; double from;
+        public bool Moved { get; private set; }
+        public VolumeDrag(double y, int volume) { from = y; start = volume; }
+
+        /// <summary>The volume for the mouse at y.</summary>
+        public int Move(double y)
+        {
+            if (!Moved)
+            {
+                if (Math.Abs(y - from) < Slack) return start;
+                Moved = true; from += y > from ? Slack : -Slack;      // counts from here, so the first step is not a jump
+            }
+            double v = start + from - y, inside = Math.Max(0, Math.Min(100, v));
+            from += inside - v;                                  // past an end: turning back works at once
+            return (int)Math.Round(inside);
+        }
+    }
+
     /// <summary>Decides where the player goes. Pure arithmetic, see docs/SPEC.md for the rules.</summary>
     public static class Layout
     {

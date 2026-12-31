@@ -21,6 +21,9 @@ namespace TaskbarPlayer
         public bool IsConnected { get { return client.IsConnected; } }
         public bool NeedsRepair { get; private set; }
         public string AuthorizeUrl { get; private set; }
+        public VolumeAccess VolumeAccess { get; private set; }
+        public int Volume { get; private set; }                      // what to show: the value just asked for, or what Spotify said last
+        public bool CanControl { get { return client.CanControl; } }
 
         readonly SpotifyClient client;
         CancellationTokenSource connecting;
@@ -29,6 +32,9 @@ namespace TaskbarPlayer
         Task running; int askedTrack; bool again;       // again: the song changed after the request on its way was asked for
         readonly List<string> liking = new List<string>();      // songs (NowPlaying.Key) being added; one entry per click on its way
         string addedUri; int added;                             // the last song added, and how many were
+
+        int wantedVolume, sureVolume, volumeSets, volumeAt, volumePutAt;      // sure: the last one Spotify confirmed; sets: counts the user's changes
+        bool sendingVolume, volumeTouched, volumePut; Task volumeLook;
 
         public SpotifyService() : this(new SpotifyClient(new DpapiTokenStore(), new HttpClientHandler { AllowAutoRedirect = false }, delegate { return DateTime.UtcNow; })) { }
         public SpotifyService(SpotifyClient client) { this.client = client; }
@@ -332,6 +338,83 @@ namespace TaskbarPlayer
             return best;
         }
 
+        public int VolumePause = 300, VolumeSettle = 2000;      // ms between sends; ms until the server knows about a change. Shorter in tests
+
+        /// <summary>The connection was made before the app could control the player: says that one more approval is needed.</summary>
+        public void AskControl() { Notice = new SpotifyException(SpotifyError.NeedsReconnect); Raise(); }
+
+        /// <summary>Shows the volume at once and sends it behind. Runs on every mouse move, so it raises nothing by itself.</summary>
+        public void SetVolume(int percent)
+        {
+            if (!IsConnected || VolumeAccess != VolumeAccess.Ok) return;
+            if (!client.CanControl) { AskControl(); return; }
+            Volume = wantedVolume = Math.Max(0, Math.Min(100, percent));
+            volumeSets++; volumeTouched = true; volumeAt = Environment.TickCount;
+            bool old = Notice != null; Notice = null;
+            if (!sendingVolume) { sendingVolume = true; var t = SendVolume(); }
+            if (old) Raise();
+        }
+
+        /// <summary>One request at a time, always with the newest value; those in between are skipped, the last one never is.</summary>
+        async Task SendVolume()
+        {
+            int g = generation, sent = -1, tries = 0; bool connected = IsConnected; SpotifyException failed = null;
+            try
+            {
+                while (failed == null)
+                {
+                    int wait = volumePut ? VolumePause - unchecked(Environment.TickCount - volumePutAt) : 0;      // also after an earlier run, so refusals in a row don't flood either
+                    if (wait > 0) await Task.Delay(Math.Min(wait, VolumePause));
+                    if (g != generation) return;
+                    int to = wantedVolume; if (to == sent) break;
+                    volumePut = true; volumePutAt = Environment.TickCount;
+                    SpotifyException e = null;
+                    try { await client.SetVolumeAsync(to, CancellationToken.None); } catch (SpotifyException x) { e = x; }
+                    if (g != generation) return;
+                    if (e == null) { sent = sureVolume = to; volumeAt = Environment.TickCount; }
+                    else if (e.Error == SpotifyError.RateLimited && e.RetryAfterSeconds <= 5 && tries++ < 3) await Task.Delay(e.RetryAfterSeconds * 1000 + 50);
+                    else failed = e;
+                }
+            }
+            catch (Exception e) { Log.Write("spotify volume", e); failed = new SpotifyException(SpotifyError.Unknown); }
+            finally { if (g == generation) sendingVolume = false; }      // after Disconnect a new run may be on its way already
+            if (failed == null || g != generation) return;
+            Volume = sureVolume;
+            bool notify = false;
+            if (failed.Status == 404 || failed.Reason == "NO_ACTIVE_DEVICE") VolumeAccess = VolumeAccess.NoDevice;      // the button itself says why
+            else if (failed.Reason == "VOLUME_CONTROL_DISALLOW" || failed.Reason == "DEVICE_NOT_CONTROLLABLE") VolumeAccess = VolumeAccess.Unsupported;
+            else { Notice = failed; notify = connected && IsLost(failed) && Broke(); }
+            Raise();
+            if (notify) RaiseLost();
+        }
+
+        /// <summary>Asks for the volume, unless the user is changing it: right after a change the server still has the old one.</summary>
+        public Task RefreshVolumeAsync()
+        {
+            if (!IsConnected || sendingVolume || (volumeTouched && unchecked(Environment.TickCount - volumeAt) < VolumeSettle)) return Task.FromResult(0);
+            if (volumeLook == null || volumeLook.IsCompleted) volumeLook = LookVolume();
+            return volumeLook;
+        }
+
+        async Task LookVolume()
+        {
+            int g = generation, sets = volumeSets; bool connected = IsConnected; VolumeInfo v = null;
+            try { v = await client.GetVolumeAsync(CancellationToken.None); }
+            catch (SpotifyException e)
+            {
+                if (g != generation || !connected || !IsLost(e)) return;      // what is known stays
+                Error = e; bool notify = Broke(); Raise();                    // this call was the one to find out; the others only hear "not connected"
+                if (notify) RaiseLost();
+                return;
+            }
+            catch (Exception e) { Log.Write("spotify volume", e); return; }
+            if (g != generation || sets != volumeSets) return;                // disconnected, or changed by the user meanwhile
+            bool ok = v.Access == VolumeAccess.Ok;
+            if (v.Access == VolumeAccess && (!ok || v.Percent == Volume)) return;
+            VolumeAccess = v.Access; if (ok) Volume = sureVolume = v.Percent;
+            Raise();
+        }
+
         public Task<bool> CheckClientAsync(string id, CancellationToken ct) { return client.CheckClientAsync(id, ct); }
 
         /// <summary>True when the user approved and the connection was made.</summary>
@@ -362,7 +445,8 @@ namespace TaskbarPlayer
 
         public void Disconnect()
         {
-            generation++; track++; CancelConnect(); client.Disconnect(); NeedsRepair = false; Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; CheckError = null; liking.Clear(); Raise();
+            generation++; track++; CancelConnect(); client.Disconnect(); NeedsRepair = false; Notice = null; Queue = null; current = null; savedUri = null; saved = false; Error = null; CheckError = null; liking.Clear();
+            VolumeAccess = VolumeAccess.Unknown; Volume = sureVolume = 0; sendingVolume = volumeTouched = volumePut = false; volumeLook = null; Raise();
         }
     }
 }

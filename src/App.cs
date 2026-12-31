@@ -20,7 +20,7 @@ namespace TaskbarPlayer
 {
     public sealed class App : Application
     {
-        public const string Version = "1.2.1";
+        public const string Version = "1.3.0";
 
         public Settings Settings { get; private set; }
         public MediaService Media { get; private set; }
@@ -131,9 +131,12 @@ namespace TaskbarPlayer
                 if (Spotify.IsConnected && n != null && n.IsSpotify) LookSoon();
                 if (Settings.HideWhenIdle) Arrange();
             }
-            else if (resumed && n.IsSpotify && Spotify.IsConnected && !Spotify.Settled(n)) LookSoon();      // paused, Spotify may have answered nothing
+            else if (resumed && n.IsSpotify && Spotify.IsConnected && (!Spotify.Settled(n) || !VolumeSettled(n))) LookSoon();      // paused, Spotify may have answered nothing
             Refresh();
         }
+
+        /// <summary>False while the open panel has no volume to show although a song plays. Only the panel shows it, so nobody asks without it.</summary>
+        bool VolumeSettled(NowPlaying n) { return !flyout.IsVisible || !n.Playing || Spotify.VolumeAccess == VolumeAccess.Ok || Spotify.VolumeAccess == VolumeAccess.Unsupported; }
 
         /// <summary>Spotify's server lags behind the player.</summary>
         void LookSoon()
@@ -152,10 +155,12 @@ namespace TaskbarPlayer
             int mine = looks;
             try
             {
+                var volume = flyout.IsVisible && Media.Current != null && Media.Current.IsSpotify ? Spotify.RefreshVolumeAsync() : null;
                 await Spotify.RefreshAsync();
+                if (volume != null) await volume;
                 NowPlaying n = Media.Current;
                 if (mine != looks || n == null || !n.IsSpotify) return;
-                int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Settled(n), Spotify.Error ?? Spotify.CheckError);
+                int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Settled(n) && VolumeSettled(n), Spotify.Error ?? Spotify.CheckError);
                 if (seconds == 0) return;
                 retries++;
                 spotifyDelay.Interval = TimeSpan.FromSeconds(seconds); spotifyDelay.Start();
@@ -258,7 +263,7 @@ namespace TaskbarPlayer
         {
             if (state == null) return;
             flyout.OpenAt(state, settings);
-            if (Media.Current != null && Media.Current.IsSpotify) { if (spotifyDelay.IsEnabled) { var t = Spotify.RefreshAsync(); } else LookAgain(); }      // a look that is due anyway keeps its time
+            if (Media.Current != null && Media.Current.IsSpotify) { if (spotifyDelay.IsEnabled) { var t = Spotify.RefreshAsync(); var v = Spotify.RefreshVolumeAsync(); } else LookAgain(); }      // a look that is due anyway keeps its time
         }
 
         /// <summary>The app was started again while running.</summary>

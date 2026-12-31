@@ -20,6 +20,20 @@ namespace TaskbarPlayer.Tests
             RunPanelTests();
             RunBadgeTests();
             RunBlindTests();
+            RunVolumeDragTests();
+        }
+
+        private static void RunVolumeDragTests()
+        {
+            var d = new VolumeDrag(500, 50);
+            T.Eq(50, d.Move(503), "drag: 3 units is still a click"); T.Eq(50, d.Move(496.5), "drag: the other way too"); T.Ok(!d.Moved, "drag: not moved yet");
+            T.Eq(50, d.Move(496), "drag: starts without a jump"); T.Ok(d.Moved, "drag: moved");
+            T.Eq(60, d.Move(486), "drag: up is louder, one unit is one percent"); T.Eq(40, d.Move(506), "drag: down is quieter");
+            T.Eq(50, d.Move(496), "drag: back at the start"); T.Ok(d.Moved, "drag: back at the start is still a drag");
+            T.Eq(100, d.Move(300), "drag: stops at 100"); T.Eq(99, d.Move(301), "drag: turning back at the top works at once");
+            T.Eq(0, d.Move(900), "drag: stops at 0"); T.Eq(5, d.Move(895), "drag: turning back at the bottom works at once");
+            d = new VolumeDrag(-700, 20); T.Eq(20, d.Move(-696), "drag: down, on a screen above the main one"); T.Eq(14, d.Move(-690), "drag: goes on from there");
+            d = new VolumeDrag(10, 100); T.Eq(100, d.Move(-90), "drag: up from 100"); T.Eq(98, d.Move(-88), "drag: and down again");
         }
 
         // Explorer's accessibility tree can go blank: only the native Start window and the notification area are known then.

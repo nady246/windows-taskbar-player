@@ -46,6 +46,7 @@ namespace TaskbarPlayer.Tests
             T.Case("Not connected throws NotConnected without HTTP", TestNotConnected);
             T.Case("Save uses PUT and escaped uri", TestSaveUsesPutAndEscapedUri);
             T.Case("IsSaved returns true and false with escaped uri", TestIsSavedTrueAndFalse);
+            T.Case("Volume: reading, setting and refusals", TestVolume);
             T.Case("Corrupt JSON in store is not connected without crash", TestCorruptJsonInStore);
             T.Case("ClientIdIn parses valid IDs and dashboard URLs and rejects bad inputs", TestClientIdIn);
             T.Case("CheckClientAsync handles invalid_grant invalid_client 500 and network failure", TestCheckClientAsync);
@@ -791,6 +792,39 @@ namespace TaskbarPlayer.Tests
             T.Eq("Bearer", reqs[0].AuthScheme, "Save Bearer scheme");
             T.Eq("seed-access", reqs[0].AuthParameter, "Save Bearer token");
             T.Ok(string.IsNullOrEmpty(reqs[0].Body), "Save has no body");
+        }
+
+        private static void TestVolume()
+        {
+            var clock = new FakeClock(BaseUtc);
+            HttpStatusCode code = HttpStatusCode.OK; string body = "";
+            var handler = new FakeHandler((req, rec, ct) => Task.FromResult(JsonResponse(code, body)));
+            var client = new SpotifyClient(new MemoryTokenStore(GetSeedConnectedJson()), handler, clock.UtcNow);
+            Func<string, string> read = delegate(string b) { body = b; VolumeInfo v = WaitTask(client.GetVolumeAsync(CancellationToken.None), "volume"); return v.Access + " " + v.Percent; };
+
+            T.Eq("Ok 57", read("{\"device\":{\"is_restricted\":false,\"supports_volume\":true,\"volume_percent\":57}}"), "volume: read");
+            T.Eq("/v1/me/player", handler.SnapshotRequests()[0].RequestUri.AbsolutePath, "volume: asked at the player");
+            T.Eq("Ok 0", read("{\"device\":{\"supports_volume\":true,\"volume_percent\":0}}"), "volume: silent is not missing");
+            T.Eq("Ok 30", read("{\"device\":{\"volume_percent\":30}}"), "volume: supports_volume missing counts as yes");
+            T.Eq("Ok 100", read("{\"device\":{\"volume_percent\":140}}"), "volume: never above 100");
+            T.Eq("Unsupported 0", read("{\"device\":{\"supports_volume\":false,\"volume_percent\":100}}"), "volume: a device that doesn't allow it");
+            T.Eq("Unsupported 0", read("{\"device\":{\"is_restricted\":true,\"supports_volume\":true,\"volume_percent\":50}}"), "volume: a restricted device");
+            T.Eq("Unsupported 0", read("{\"device\":{\"supports_volume\":true,\"volume_percent\":null}}"), "volume: no number");
+            foreach (string none in new[] { "", "{}", "{\"device\":null}", "[]", "not json" }) T.Eq("NoDevice 0", read(none), "volume: no device (" + none + ")");
+
+            code = HttpStatusCode.NoContent; body = "";
+            int before = handler.SnapshotRequests().Count;
+            foreach (int v in new[] { 35, -5, 250 }) WaitTask(client.SetVolumeAsync(v, CancellationToken.None), "set volume");
+            var reqs = handler.SnapshotRequests();
+            T.Eq(HttpMethod.Put, reqs[before].Method, "volume: PUT"); T.Eq("/v1/me/player/volume", reqs[before].RequestUri.AbsolutePath, "volume: address");
+            T.Eq("?volume_percent=35", reqs[before].RequestUri.Query, "volume: value"); T.Eq("?volume_percent=0", reqs[before + 1].RequestUri.Query, "volume: never below 0"); T.Eq("?volume_percent=100", reqs[before + 2].RequestUri.Query, "volume: never above 100");
+
+            foreach (string b in new[] { "{\"error\":{\"status\":403,\"message\":\"m\",\"reason\":\"VOLUME_CONTROL_DISALLOW\"}}", "", "x", "{\"error\":\"text\"}", "[1]" })
+            {
+                code = HttpStatusCode.Forbidden; body = b; SpotifyException e = null;
+                try { client.SetVolumeAsync(1, CancellationToken.None).GetAwaiter().GetResult(); } catch (SpotifyException x) { e = x; }
+                T.Ok(e != null && e.Error == SpotifyError.Forbidden && e.Status == 403 && e.Reason == (b.Contains("DISALLOW") ? "VOLUME_CONTROL_DISALLOW" : null), "volume: the reason of a refusal (" + b + ")");
+            }
         }
 
         private static void TestIsSavedTrueAndFalse()

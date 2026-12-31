@@ -72,6 +72,18 @@ namespace TaskbarPlayer
             Name(b, liked ? S.InLiked : S.AddLiked);
         }
 
+        /// <summary>One thin drawing: a speaker, with up and down arrows where the sound waves would be.</summary>
+        public static FrameworkElement VolumeIcon()
+        {
+            var p = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M1.5,6 H4 L7.5,3 V13 L4,10 H1.5 Z M10.5,6.2 L12.75,4 L15,6.2 M10.5,9.8 L12.75,12 L15,9.8"), Width = 16, Height = 16,
+                StrokeThickness = 1.1, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            };
+            p.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Fg");
+            return p;
+        }
+
         public static TextBlock Text(double size, bool strong, bool secondary)
         {
             var t = new TextBlock { FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal };
