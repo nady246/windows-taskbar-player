@@ -17,7 +17,8 @@ namespace TaskbarPlayer.Tests
         /// <summary>The angle Windows was really given for the disc.</summary>
         static double Shown(AppBadge b) { object g = Field(b, "gpu"); if (g == null) return double.NaN; float v; ((global::Windows.UI.Composition.CompositionPropertySet)Field(g, "state")).TryGetScalar("Angle", out v); return v; }
         static bool Near(double a, double b) { double d = Math.Abs(a - b) % 360; return Math.Min(d, 360 - d) < 6; }
-        /// <summary>Real cards in this computer, told by Windows and not by the program.</summary>
+        static bool Ticking() { var t = (DispatcherTimer)typeof(GpuDisc).GetField("steps", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null); return t != null && t.IsEnabled; }
+        /// <summary>Real cards in this computer, told by Windows and not by the program. A card that was taken out may still be counted.</summary>
         static int Cards() { int n = 0; using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")) foreach (string s in k.GetSubKeyNames()) try { using (var c = k.OpenSubKey(s)) if (((c.GetValue("MatchingDeviceId") as string) ?? "").StartsWith("pci", StringComparison.OrdinalIgnoreCase)) n++; } catch (System.Security.SecurityException) { } return n; }
 
         static void Again() { typeof(Gpu).GetField("again", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, DateTime.MinValue); }
@@ -83,7 +84,7 @@ namespace TaskbarPlayer.Tests
                         byte[] px = Seen(root, 40); int m = (20 * 40 + 20) * 4;
                         string got = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m + 2] > 240 && px[m] < 15, on + "the disc is seen, red (" + got + ")");
                         d.Rest("half", 1, delegate(DrawingContext dc) { ring(Colors.Red, dc); dc.DrawRectangle(Brushes.Lime, null, new Rect(0, 0, 40, 20)); }); Pump(100); byte[] still = Seen(root, 40), again = Seen(root, 40); T.Ok(still != null && again != null && still.SequenceEqual(again), on + "at rest nothing moves");
-                        d.Spin(true); Pump(1500); byte[] moved = Seen(root, 40); d.Spin(false); Pump(100); byte[] stop1 = Seen(root, 40), stop2 = Seen(root, 40); T.Ok(moved != null && !moved.SequenceEqual(still), on + "the picture turns"); T.Ok(stop1.SequenceEqual(stop2), on + "and stops");
+                        d.Spin(true); Pump(1500); byte[] moved = Seen(root, 40); T.Ok(Ticking(), on + "the steps run"); d.Spin(false); T.Ok(!Ticking(), on + "paused: no timer is left running"); Pump(100); byte[] stop1 = Seen(root, 40), stop2 = Seen(root, 40); T.Ok(moved != null && !moved.SequenceEqual(still), on + "the picture turns"); T.Ok(stop1.SequenceEqual(stop2), on + "and stops");
                         d.Flip(); Pump(800); px = Seen(root, 40); string then = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m] > 240 && px[m + 2] < 15, on + "after a turn over, blue (" + then + ")");
                         Console.WriteLine("  " + on + "red " + got + " -> blue " + then);
                     }
@@ -96,6 +97,7 @@ namespace TaskbarPlayer.Tests
         {
             Settings.FolderForTests = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gpu-tests");      // the failures made here don't belong in the user's log
             bool card = Gpu.Start(); Console.WriteLine("card: " + (card ? Gpu.AdapterName : "none, WPF draws") + ", WPF tier " + (RenderCapability.Tier >> 16));
+            T.Ok(card || Cards() == 0 || SystemParameters.IsRemoteSession, "a card is here but the disc is not drawn on it");
             foreach (bool layered in new[] { true, false })
             {
                 if (!card) break;
