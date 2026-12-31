@@ -11,7 +11,7 @@ using ContainerVisual = global::Windows.UI.Composition.ContainerVisual;
 namespace TaskbarPlayer
 {
     /// <summary>What all discs share: Windows' own compositor and a small graphics device that only fills pictures. Everything runs on the UI thread.</summary>
-    static class Gpu
+    public static class Gpu
     {
         [StructLayout(LayoutKind.Sequential)] struct QueueOptions { public int Size, ThreadType, Apartment; }
         [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Front, Right, Bottom, Back; }
@@ -140,7 +140,7 @@ namespace TaskbarPlayer
     /// One disc, shown and turned by Windows itself on the graphics card, at the pace of the screen. This program only says when to start and stop,
     /// so a busy moment here never makes the disc stutter. It lies over what WPF draws in the window, so the icon in its middle is here too.
     /// </summary>
-    sealed class GpuDisc : IDisposable
+    public sealed class GpuDisc : IDisposable
     {
         public const double FlipSeconds = 0.7, TurnSeconds = 6;
         const float Eye = 2.5f, Soft = 0.35f;                // as FlipLayer has them
