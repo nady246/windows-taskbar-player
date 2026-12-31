@@ -157,7 +157,7 @@ namespace TaskbarPlayer
             {
                 var volume = flyout.IsVisible && Media.Current != null && Media.Current.IsSpotify ? Spotify.RefreshVolumeAsync() : null;
                 await Spotify.RefreshAsync();
-                if (volume != null) await volume;
+                if (volume != null) await System.Threading.Tasks.Task.WhenAny(volume, System.Threading.Tasks.Task.Delay(500));      // usually here already; a slow one doesn't hold back the queue and the heart
                 NowPlaying n = Media.Current;
                 if (mine != looks || n == null || !n.IsSpotify) return;
                 int seconds = SpotifyService.RetryAfter(retries, Spotify.IsConnected, Spotify.Settled(n) && VolumeSettled(n), Spotify.Error ?? Spotify.CheckError);

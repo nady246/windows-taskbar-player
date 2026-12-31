@@ -42,7 +42,7 @@ static class VolumeShots
         app.Startup += async delegate
         {
             var guard = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(50) }; guard.Tick += delegate { Console.WriteLine("FAIL timed out"); Environment.Exit(99); }; guard.Start();
-            try { foreach (bool he in new[] { true, false }) { S.Use(he ? "he" : "en"); await Rules(he); foreach (bool light in new[] { false, true }) await Pictures(he, light); } } catch (Exception e) { Ok(false, e.ToString()); }
+            try { await Events(); foreach (bool he in new[] { true, false }) { S.Use(he ? "he" : "en"); await Rules(he); foreach (bool light in new[] { false, true }) await Pictures(he, light); } } catch (Exception e) { Ok(false, e.ToString()); }
             app.Shutdown();
         };
         app.Run(); Console.WriteLine(fail == 0 ? "ALL OK" : fail + " FAILED"); return fail;
@@ -94,6 +94,51 @@ static class VolumeShots
         Ok(F<VolumeDrag>("pull") == null && app.Spotify.Volume == 70 && (b.ToolTip as string) == S.VolumeHint(70) && b.Content == F<FrameworkElement>("volumeIcon"), l + "drag refused: lets go, back to 70");
 
         await Open(he, "x"); b = F<Button>("volume"); Ok(b.IsEnabled, l + "older connection: enabled"); Click(); Ok(app.Spotify.Notice != null && app.Spotify.Notice.Error == SpotifyError.NeedsReconnect && !F<Border>("volumeCard").IsVisible, l + "older connection: a click asks for approval");
+    }
+
+    // ---- the real handlers, with mouse events made up for this window only: the real mouse and keyboard are not touched ----
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] k);
+    static void Btn(bool down) { var k = new byte[256]; if (down) k[1] = 0x80; SetKeyboardState(k); }   // this thread's own table only
+    static void Ev(UIElement e, RoutedEvent r, bool btn) { MouseEventArgs a = btn ? new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) : new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount); a.RoutedEvent = r; e.RaiseEvent(a); last = a; }
+    static MouseEventArgs last; static double cx = 100, cy = 100;
+    // a raw mouse report as Windows would hand it to WPF, for this window only
+    static void Raw(int actions)
+    {
+        var asm = typeof(InputManager).Assembly; var act = asm.GetType("System.Windows.Input.RawMouseActions"); var src = PresentationSource.FromVisual(panel); double k = VisualTreeHelper.GetDpi(panel).DpiScaleX;
+        var rep = Activator.CreateInstance(asm.GetType("System.Windows.Input.RawMouseInputReport"), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[] { InputMode.Foreground, Environment.TickCount, src, Enum.ToObject(act, actions), (int)Math.Round(cx * k), (int)Math.Round(cy * k), 0, IntPtr.Zero }, null);
+        var ea = (InputEventArgs)Activator.CreateInstance(asm.GetType("System.Windows.Input.InputReportEventArgs"), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[] { Mouse.PrimaryDevice, rep }, null);
+        ea.RoutedEvent = (RoutedEvent)typeof(InputManager).GetField("PreviewInputReportEvent", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public).GetValue(null);
+        InputManager.Current.ProcessInput(ea);
+    }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+    static void At() { PT p; GetCursorPos(out p); var o = panel.PointFromScreen(new Point(p.X, p.Y)); cx = o.X; cy = o.Y; }
+    static void Down(UIElement e) { At(); Btn(false); Raw(2 | 16); Btn(true); Ev(e, Mouse.PreviewMouseDownEvent, true); if (!last.Handled) Ev(e, Mouse.MouseDownEvent, true); }
+    static void Over(UIElement e) { At(); Btn(false); Raw(2 | 16); Btn(true); Ev(e, UIElement.PreviewMouseLeftButtonDownEvent, true); if (!last.Handled) Ev(e, Mouse.MouseDownEvent, true); }
+    static void Move(UIElement e) { Ev(e, Mouse.PreviewMouseMoveEvent, false); }   // over the button: stays pressed
+    static void Up(UIElement e) { Btn(false); Ev(e, Mouse.PreviewMouseUpEvent, true); if (!last.Handled) Ev(e, Mouse.MouseUpEvent, true); }
+    static void Shift(double up) { var d = F<VolumeDrag>("pull"); var f = typeof(VolumeDrag).GetField("from", P); f.SetValue(d, (double)f.GetValue(d) + up); }
+    static async Task Events()
+    {
+        await Open(false); var b = F<Button>("volume"); var card = F<Border>("volumeCard"); var icon = F<FrameworkElement>("volumeIcon"); int clicks = 0; b.Click += delegate { clicks++; };
+        Down(b); Ok(b.IsMouseCaptured && F<VolumeDrag>("pull") != null, "mouse: the button is held"); Up(b); Ok(clicks == 1 && card.IsVisible && !b.IsPressed && !b.IsMouseCaptured, "mouse: a plain click is one click");
+        Over(b); Up(b); Ok(clicks == 2 && !card.IsVisible, "mouse: the second one closes");
+        Down(b); Move(b); Shift(24); Move(b); Ok(app.Spotify.Volume == 77 && b.Content == F<TextBlock>("volumeNumber"), "mouse: 20 up after the slack is 20 percent (" + app.Spotify.Volume + ")");
+        Up(b); Ok(clicks == 2 && !card.IsVisible && !b.IsPressed && !b.IsMouseCaptured && b.Content == icon, "mouse: a drag is not a click"); await Task.Delay(200);
+        Down(b); Up(b); Ok(clicks == 3 && card.IsVisible, "mouse: a click after a drag works"); Over(b); Up(b); await Task.Delay(100);
+        web.PutStatus = HttpStatusCode.Forbidden; Down(b); Shift(24); Move(b); await Task.Delay(200); int before = clicks; Up(b); Ok(clicks == before && !card.IsVisible && app.Spotify.Volume == 57 && b.Content == icon, "mouse: refused while held, letting go is not a click (" + (clicks - before) + " " + card.IsVisible + " " + app.Spotify.Volume + " " + (b.Content == icon) + ")");
+
+        await Open(false, "x"); b = F<Button>("volume"); clicks = 0; b.Click += delegate { clicks++; }; Down(b); Shift(24); Move(b); Up(b); Ok(clicks == 0 && app.Spotify.Notice == null && !b.IsPressed, "mouse: older connection, a drag does nothing"); Down(b); Up(b); Ok(clicks == 1 && app.Spotify.Notice != null, "mouse: older connection, a click asks");
+
+        await Open(false); b = F<Button>("volume"); web.Device = "{\"supports_volume\":true,\"volume_percent\":10}"; Task look = app.Spotify.RefreshVolumeAsync(); Down(b); await look; Shift(4); Move(b); await Task.Delay(120); Ok(web.Puts.Count == 0 && app.Spotify.Volume == 10, "mouse: made quieter in Spotify meanwhile, the drag begins there and sends nothing yet"); Shift(3); Move(b); Up(b); await Task.Delay(150); Ok(web.Puts.Count == 1 && web.Puts[0] == 13, "mouse: and goes on from there (" + string.Join(",", web.Puts) + ")");
+
+        await Open(false); b = F<Button>("volume"); card = F<Border>("volumeCard"); var s = F<Slider>("volumeSlide"); Down(b); Up(b); await Task.Delay(60); Over(s); Ok(s.IsMouseCaptured, "mouse: the slider is held"); Move(s); Up(s); Ok(!s.IsMouseCaptured && !F<bool>("sliding") && card.IsVisible, "mouse: the slider lets go and stays"); Ev(F<Button>("toggle"), Mouse.PreviewMouseDownEvent, true); Ok(!card.IsVisible, "mouse: a press elsewhere closes it"); await Task.Delay(200);      // the slider may have sent something
+        Down(b); web.Device = "null"; await app.Spotify.RefreshVolumeAsync(); await Task.Delay(50); Ok(!b.IsEnabled && !b.IsMouseCaptured && F<VolumeDrag>("pull") == null, "mouse: switched off while held, lets go (" + b.IsEnabled + " " + b.IsMouseCaptured + " " + (F<VolumeDrag>("pull") == null) + ")"); Up(b);
+        web.Device = "{\"supports_volume\":true,\"volume_percent\":20}"; ((UIElement)VisualTreeHelper.GetParent(b)).RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseEnterEvent }); await Task.Delay(120); Ok(b.IsEnabled && app.Spotify.Volume == 20, "mouse: pointing at it while it is off asks again");
+
+        var settled = typeof(App).GetMethod("VolumeSettled", P); web.Device = "null"; await app.Spotify.RefreshVolumeAsync(); var n = app.Media.Current;
+        Ok(!(bool)settled.Invoke(app, new object[] { n }), "asks again while the panel is open, a song plays and there is no volume"); n.Playing = false; Ok((bool)settled.Invoke(app, new object[] { n }), "not while paused"); n.Playing = true; panel.Hide(); Ok((bool)settled.Invoke(app, new object[] { n }), "not with the panel closed");
     }
 
     static SolidColorBrush B(byte r, byte g, byte b) { return new SolidColorBrush(Color.FromRgb(r, g, b)); }

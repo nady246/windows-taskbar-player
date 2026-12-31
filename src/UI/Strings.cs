@@ -35,7 +35,7 @@ namespace TaskbarPlayer
         public static string AllMonitors { get { return P("הצגה בכל המסכים", "Show on all monitors"); } }
         public static string SpinDisc { get { return P("דיסק מסתובב סביב הלוגו", "Spinning disc around the logo"); } }
         public static string OtherLanguage { get { return He ? "English" : "עברית"; } }
-        public static string QueueNeeds { get { return P("כדי לראות את התור ולהוסיף שירים שאהבת, צריך לחבר את Spotify פעם אחת.", "Connect Spotify once to see the queue and add Liked Songs."); } }
+        public static string QueueNeeds { get { return P("כדי לראות את התור, להוסיף שירים שאהבת ולשנות ווליום, צריך לחבר את Spotify פעם אחת.", "Connect Spotify once to see the queue, add Liked Songs and change the volume."); } }
         public static string Connect { get { return P("חיבור Spotify", "Connect Spotify"); } }
         public static string ReconnectAgain { get { return P("התחברות מחדש", "Reconnect"); } }
         public static string StartOver { get { return P("הגדרה מההתחלה", "Set up from scratch"); } }

@@ -60,12 +60,13 @@ namespace TaskbarPlayer
             volumeIcon = Ui.VolumeIcon(); volume.Content = volumeIcon;
             volumeNumber = Ui.Text(12, false, false); volumeNumber.FontFamily = FontFamily;
             volume.Click += delegate { ClickVolume(); };
-            volume.MouseEnter += delegate { if (pull == null) { var t = app.Spotify.RefreshVolumeAsync(); } };      // it may have been changed in Spotify itself
+            var spot = new Border { Child = volume };      // hears the mouse also while the button is off, so the button can come back
+            spot.MouseEnter += delegate { if (pull == null) { var t = app.Spotify.RefreshVolumeAsync(); } };      // it may have been changed in Spotify itself
             volume.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { pullable = CanPull; volumeSet = -1; pull = new VolumeDrag(ScreenY(e), app.Spotify.Volume); };
             volume.PreviewMouseMove += delegate(object o, MouseEventArgs e) { PullVolume(e); };
             volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
             volume.LostMouseCapture += delegate { StopVolume(); };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight }; row.Children.Add(add); row.Children.Add(volume);      // the volume is right of the heart in both languages
+            var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight }; row.Children.Add(add); row.Children.Add(spot);      // the volume is right of the heart in both languages
             gear.HorizontalAlignment = HorizontalAlignment.Right;
             var side = new StackPanel(); side.Children.Add(gear); side.Children.Add(row);
             var head = new Grid();
@@ -312,6 +313,7 @@ namespace TaskbarPlayer
 
         void PullTo(double y)
         {
+            pull.Restart(app.Spotify.Volume);
             int before = volumeSet >= 0 ? volumeSet : app.Spotify.Volume, v = pull.Move(y);
             if (!pull.Moved || !pullable) return;
             if (volume.Content != volumeNumber) { ShowVolume(v); volume.Content = volumeNumber; }

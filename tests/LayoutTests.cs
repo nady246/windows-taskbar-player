@@ -32,6 +32,7 @@ namespace TaskbarPlayer.Tests
             T.Eq(50, d.Move(496), "drag: back at the start"); T.Ok(d.Moved, "drag: back at the start is still a drag");
             T.Eq(100, d.Move(300), "drag: stops at 100"); T.Eq(99, d.Move(301), "drag: turning back at the top works at once");
             T.Eq(0, d.Move(900), "drag: stops at 0"); T.Eq(5, d.Move(895), "drag: turning back at the bottom works at once");
+            d = new VolumeDrag(500, 57); d.Restart(10); T.Eq(10, d.Move(496), "drag: starts from the volume that became known after the press"); d.Restart(90); T.Eq(11, d.Move(495), "drag: once it began, nothing moves its start");
             d = new VolumeDrag(-700, 20); T.Eq(20, d.Move(-696), "drag: down, on a screen above the main one"); T.Eq(14, d.Move(-690), "drag: goes on from there");
             d = new VolumeDrag(10, 100); T.Eq(100, d.Move(-90), "drag: up from 100"); T.Eq(98, d.Move(-88), "drag: and down again");
         }

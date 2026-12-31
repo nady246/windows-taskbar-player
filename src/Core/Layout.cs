@@ -45,9 +45,12 @@ namespace TaskbarPlayer
     public sealed class VolumeDrag
     {
         const double Slack = 4;                                  // less than this is a click
-        readonly int start; double from;
+        int start; double from;
         public bool Moved { get; private set; }
         public VolumeDrag(double y, int volume) { from = y; start = volume; }
+
+        /// <summary>The real volume became known after the press: a drag that has not begun counts from it.</summary>
+        public void Restart(int volume) { if (!Moved) start = volume; }
 
         /// <summary>The volume for the mouse at y.</summary>
         public int Move(double y)
