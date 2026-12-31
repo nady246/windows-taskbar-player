@@ -121,6 +121,7 @@ namespace TaskbarPlayer
         public static void SetArt(Border b, ImageSource art)
         {
             if (art == null) { b.SetResourceReference(Border.BackgroundProperty, "Hover"); b.Child.Visibility = Visibility.Visible; }
+            else if (b.Background is ImageBrush && ReferenceEquals(((ImageBrush)b.Background).ImageSource, art)) return;      // it is there already
             else { b.Background = new ImageBrush(art) { Stretch = Stretch.UniformToFill }; b.Child.Visibility = Visibility.Collapsed; }
         }
     }

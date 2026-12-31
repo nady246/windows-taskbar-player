@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace TaskbarPlayer
@@ -23,7 +24,7 @@ namespace TaskbarPlayer
         }
         static string FilePath { get { return Path.Combine(Folder, "settings.json"); } }
 
-        public static Settings Load() { return Load(FilePath); }
+        public static Settings Load() { Flush(); return Load(FilePath); }
 
         public static Settings Load(string path)
         {
@@ -35,11 +36,21 @@ namespace TaskbarPlayer
             catch (Exception e) { Log.Write("settings load", e); return new Settings(); }
         }
 
+        static Task writing = Task.FromResult(0);      // one after the other, so the last one stays
+
+        /// <summary>The disk may be slow just now, so the click that changed a setting doesn't wait for it.</summary>
         public void Save()
         {
-            try { SafeFile.Write(FilePath, Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(this))); }
-            catch (Exception e) { Log.Write("settings save", e); }
+            string path = FilePath; byte[] data = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(this));
+            writing = writing.ContinueWith(delegate
+            {
+                try { SafeFile.Write(path, data); }
+                catch (Exception e) { Log.Write("settings save", e); }
+            }, TaskScheduler.Default);
         }
+
+        /// <summary>Before leaving: waits until everything is on the disk.</summary>
+        public static void Flush() { writing.Wait(3000); }
     }
 
     public static class SafeFile

@@ -105,7 +105,7 @@ namespace TaskbarPlayer
             {
                 IShellItem item; string name;
                 SHCreateItemFromParsingName("shell:AppsFolder\\" + aumid, IntPtr.Zero, typeof(IShellItem).GUID, out item);
-                item.GetDisplayName(0, out name);
+                try { item.GetDisplayName(0, out name); } finally { Marshal.ReleaseComObject(item); }
                 return name;
             }
             catch { return null; }

@@ -145,6 +145,7 @@ namespace TaskbarPlayer
             Hook(all);
             try { var system = manager.GetCurrentSession(); if (system != null) systemId = system.SourceAppUserModelId; }
             catch (Exception) { }              // the current player closed while we looked
+            await LearnNames(all);
             var infos = new List<SessionInfo>(); var live = new List<GlobalSystemMediaTransportControlsSession>();
             var players = new List<KeyValuePair<string, string>>();
             foreach (var s in all)
@@ -255,6 +256,7 @@ namespace TaskbarPlayer
         void Publish(NowPlaying n)
         {
             NowPlaying old = Current;
+            if (hoped != null && !Hope(n, old, hoped.Value, DateTime.UtcNow < hopeUntil)) hoped = null;
             if (old != null && (n == null || n.Key != old.Key))
             {
                 bool heard = (DateTime.UtcNow - shownSince).TotalSeconds >= 3;       // songs skipped on the way don't count
@@ -280,17 +282,37 @@ namespace TaskbarPlayer
         {
             string name;
             if (id == null) return "";
-            if (names.TryGetValue(id, out name)) return name;
-            name = Native.AppName(id);
-            if (string.IsNullOrEmpty(name) && BrowserOf(id) != null) name = Native.AppName(BrowserOf(id));
-            if (string.IsNullOrEmpty(name))
-            {
-                name = id;
-                int bang = name.LastIndexOf('!'); if (bang >= 0) name = name.Substring(bang + 1);
-                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
-            }
-            names[id] = name;
+            if (names.TryGetValue(id, out name) && !string.IsNullOrEmpty(name)) return name;
+            name = id;                          // Windows doesn't know it, or hasn't answered yet
+            int bang = name.LastIndexOf('!'); if (bang >= 0) name = name.Substring(bang + 1);
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(name);
             return name;
+        }
+
+        /// <summary>Asks Windows for the names of players not seen before. The shell can take long, so the UI thread doesn't wait for it.</summary>
+        async Task LearnNames(IReadOnlyList<GlobalSystemMediaTransportControlsSession> all)
+        {
+            var asked = new List<Task>();
+            foreach (var s in all)
+            {
+                string id; try { id = s.SourceAppUserModelId; } catch (Exception) { continue; }
+                if (id == null || names.ContainsKey(id)) continue;
+                names[id] = null; asked.Add(LearnName(id));
+            }
+            if (asked.Count > 0) await Task.WhenAny(Task.WhenAll(asked), Task.Delay(1500));
+        }
+
+        async Task LearnName(string id)
+        {
+            var found = new TaskCompletionSource<string>();
+            var t = new Thread(delegate()               // shell:AppsFolder needs STA
+            {
+                string name = Native.AppName(id);
+                if (string.IsNullOrEmpty(name) && BrowserOf(id) != null) name = Native.AppName(BrowserOf(id));
+                found.TrySetResult(name);
+            }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA); t.Start();
+            names[id] = await found.Task;
         }
 
         BitmapSource IconOf(string id)
@@ -347,10 +369,13 @@ namespace TaskbarPlayer
                     await Within(Copy(net, ms), 3000);
                     if (ms.Length == 0) return null;
                     ms.Position = 0;
-                    var b = new BitmapImage();
-                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                    b.DecodePixelWidth = 256; b.StreamSource = ms; b.EndInit(); b.Freeze();
-                    return b;
+                    return await Task.Run(delegate      // not on the UI thread: this is the very moment the disc turns over
+                    {
+                        var b = new BitmapImage();
+                        b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                        b.DecodePixelWidth = 256; b.StreamSource = ms; b.EndInit(); b.Freeze();
+                        Tint.Of(b); return (BitmapSource)b;
+                    });
                 }
             }
             catch (Exception) { return null; }     // a missing or broken cover is normal
@@ -359,23 +384,46 @@ namespace TaskbarPlayer
         static async Task<bool> Copy(Stream from, Stream to) { await from.CopyToAsync(to); return true; }
 
         void Skip() { var s = Skipped; if (s != null) s(); }
-        public void Toggle() { Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TryTogglePlayPauseAsync().AsTask(); }); }
-        public void Next() { Skip(); Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipNextAsync().AsTask(); }); }
-        public void Previous() { Skip(); Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipPreviousAsync().AsTask(); }); }
+
+        bool? hoped; DateTime hopeUntil; int hopes;      // what play or pause should lead to, until the player confirms it
+
+        /// <summary>Shows the new state at once; players confirm it only after a moment.</summary>
+        public async void Toggle()
+        {
+            NowPlaying n = Current; if (session == null || n == null) return;
+            int mine = ++hopes; hoped = !n.Playing; hopeUntil = DateTime.UtcNow.AddSeconds(1.5);
+            n.Position = n.PositionNow(); n.PositionAt = DateTime.UtcNow; n.Playing = hoped.Value;
+            var c = Changed; if (c != null) c();
+            bool done = await Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TryTogglePlayPauseAsync().AsTask(); });
+            if (done) await Task.Delay(1600);
+            if (mine != hopes || hoped == null) return;
+            hoped = null; Request(false);                // refused, or never confirmed: back to what the player says
+        }
+
+        /// <summary>While the player still tells the old state of the same song, the hoped one stays on screen. False when there is nothing left to wait for.</summary>
+        public static bool Hope(NowPlaying n, NowPlaying shown, bool hoped, bool inTime)
+        {
+            if (n == null || shown == null || n.Key != shown.Key || n.Playing == hoped || !inTime) return false;
+            n.Playing = hoped; n.Position = shown.Position; n.PositionAt = shown.PositionAt; return true;
+        }
+
+        public void Next() { Skip(); var t = Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipNextAsync().AsTask(); }); }
+        public void Previous() { Skip(); var t = Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TrySkipPreviousAsync().AsTask(); }); }
         public void Seek(TimeSpan t)
         {
-            Send(delegate(GlobalSystemMediaTransportControlsSession s)
+            var sent = Send(delegate(GlobalSystemMediaTransportControlsSession s)
             {
                 return s.TryChangePlaybackPositionAsync((s.GetTimelineProperties().StartTime + t).Ticks).AsTask();
             });
         }
 
-        async void Send(Func<GlobalSystemMediaTransportControlsSession, Task<bool>> action)
+        async Task<bool> Send(Func<GlobalSystemMediaTransportControlsSession, Task<bool>> action)
         {
-            var s = session; if (s == null) return;
-            try { await Within(action(s), 5000); }
+            var s = session; if (s == null) return false;
+            bool done = false;
+            try { done = await Within(action(s), 5000); }
             catch (Exception e) { Log.Write("media command", e); }
-            Request(false);
+            Request(false); return done;
         }
 
         public void Pin(string id) { PinnedId = id; Request(true); }

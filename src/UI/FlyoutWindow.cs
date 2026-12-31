@@ -161,6 +161,18 @@ namespace TaskbarPlayer
             PreviewKeyDown += delegate(object o, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; if (volumeCard.IsVisible) CloseVolume(); else if (ShowsSettings) ShowPage(false); else CloseIt(); } };
         }
 
+        /// <summary>Builds and measures both pages once while nobody waits, so that the first click opens the panel as fast as the next ones.</summary>
+        public void Warm()
+        {
+            if (IsVisible || last) return;
+            Update();
+            foreach (bool second in new[] { true, false })
+            {
+                main.Visibility = second ? Visibility.Collapsed : Visibility.Visible; settingsScroll.Visibility = second ? Visibility.Visible : Visibility.Collapsed;
+                pages.Measure(new Size(PanelWidth, double.PositiveInfinity)); pages.Arrange(new Rect(pages.DesiredSize));
+            }
+        }
+
         public void OpenAt(TaskbarState state, bool showSettings)
         {
             if (IsVisible && anchor != null && anchor.Taskbar != state.Taskbar) CloseIt();   // hide while changing screens so it doesn't flash at the old size

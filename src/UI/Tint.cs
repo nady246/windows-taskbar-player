@@ -8,14 +8,14 @@ namespace TaskbarPlayer
     /// <summary>The colour a cover is remembered by, for the disc.</summary>
     public static class Tint
     {
-        static BitmapSource lastArt; static Color? last;
+        sealed class Answer { public Color? Colour; }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, Answer> known = new System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, Answer>();
 
-        /// <summary>null when there is no cover. The last answer is kept: every player on screen asks for the same cover.</summary>
+        /// <summary>null when there is no cover. The answer is kept with the cover: it is found where the cover is loaded, off the UI thread, and every player asks again.</summary>
         public static Color? Of(BitmapSource art)
         {
             if (art == null) return null;
-            if (!ReferenceEquals(art, lastArt)) { last = Find(art); lastArt = art; }
-            return last;
+            return known.GetValue(art, delegate(BitmapSource a) { return new Answer { Colour = Find(a) }; }).Colour;
         }
 
         static Color? Find(BitmapSource art)

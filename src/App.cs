@@ -89,7 +89,13 @@ namespace TaskbarPlayer
             Spotify.ConnectionLost += OnConnectionLost;
             SystemEvents.UserPreferenceChanged += OnPreference;
             SystemEvents.DisplaySettingsChanged += OnDisplay;
-            var ignored = Media.StartAsync();
+            var ignored = Media.StartAsync(); WarmPanel();
+        }
+
+        void WarmPanel()
+        {
+            FlyoutWindow f = flyout; var wait = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(2) };
+            wait.Tick += delegate { wait.Stop(); f.Warm(); }; wait.Start();
         }
 
         async System.Threading.Tasks.Task WelcomeAsync(TaskbarState primary)
@@ -122,17 +128,16 @@ namespace TaskbarPlayer
         void MediaChanged()
         {
             NowPlaying n = Media.Current;
-            string key = n == null ? null : n.Key;
+            string key = n == null ? null : n.Key; bool cameOrWent = (key == null) != (lastKey == null);
             bool playing = n != null && n.Playing, resumed = playing && !wasPlaying;
             wasPlaying = playing;
             if (key != lastKey)
             {
                 lastKey = key; Spotify.TrackChanged();
                 if (Spotify.IsConnected && n != null && n.IsSpotify) LookSoon();
-                if (Settings.HideWhenIdle) Arrange();
             }
             else if (resumed && n.IsSpotify && Spotify.IsConnected && (!Spotify.Settled(n) || !VolumeSettled(n))) LookSoon();      // paused, Spotify may have answered nothing
-            Refresh();
+            if (cameOrWent && Settings.HideWhenIdle) { Arrange(); if (flyout.IsVisible) flyout.Update(); } else Refresh();      // Arrange has updated the players
         }
 
         /// <summary>False while the open panel has no volume to show although a song plays. Only the panel shows it, so nobody asks without it.</summary>
@@ -234,7 +239,7 @@ namespace TaskbarPlayer
         {
             Settings.Language = S.He ? "en" : "he"; Settings.Save(); S.Use(Settings.Language);
             if (flyout != null) { flyout.CloseIt(); flyout.CloseForGood(); }
-            flyout = new FlyoutWindow(this);
+            flyout = new FlyoutWindow(this); WarmPanel();
             foreach (BarWindow b in bars.Values) b.Close();
             bars.Clear(); Arrange();
         }
@@ -340,7 +345,7 @@ namespace TaskbarPlayer
         {
             if (guide != null) guide.Close();
             SystemEvents.UserPreferenceChanged -= OnPreference; SystemEvents.DisplaySettingsChanged -= OnDisplay;
-            watcher.Dispose(); Shutdown();
+            watcher.Dispose(); Settings.Flush(); Shutdown();
         }
 
         public static Action<string> Opener;               // tests put their own browser here
@@ -361,7 +366,7 @@ namespace TaskbarPlayer
                 var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 Ui.LoadStyles(app);
                 app.Settings = new Settings(); app.Media = new MediaService(app.Dispatcher); app.Spotify = new SpotifyService();
-                app.flyout = new FlyoutWindow(app); app.flyout.Update();
+                app.flyout = new FlyoutWindow(app); app.flyout.Warm();
                 app.flyout.Close();                              // what Alt+F4 does
                 if (new System.Windows.Interop.WindowInteropHelper(app.flyout).Handle == IntPtr.Zero) throw new InvalidOperationException("Alt+F4 destroys the panel");
                 var bar = new BarWindow(app); bar.Update(); bar.Close(); app.flyout.CloseForGood();

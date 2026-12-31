@@ -404,6 +404,30 @@ namespace TaskbarPlayer.Tests
             finally { if (System.IO.File.Exists(existing)) System.IO.File.Delete(existing); }
         }
 
+        static void SettingsWritten()
+        {
+            string before = Settings.FolderForTests, dir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings-" + Guid.NewGuid().ToString("N"));
+            Settings.FolderForTests = dir;
+            try
+            {
+                var s = new Settings(); for (int i = 0; i < 20; i++) { s.Language = "l" + i; s.Save(); }
+                T.Eq("l19", Settings.Load().Language, "settings: written in order, and read only after that");
+                s.Language = "end"; s.Save(); Settings.Flush(); T.Ok(System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "settings.json")).Contains("end"), "settings: on the disk before leaving");
+            }
+            finally { Settings.FolderForTests = before; if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true); }
+        }
+
+        static NowPlaying Song(string title, bool playing, int at) { return new NowPlaying { AppId = "a", Title = title, Artist = "b", Playing = playing, Position = TimeSpan.FromSeconds(at) }; }
+        static void PressedPause()
+        {
+            NowPlaying shown = Song("x", false, 60), n = Song("x", true, 58);
+            T.Ok(MediaService.Hope(n, shown, false, true) && !n.Playing && n.Position == shown.Position, "pause: an old answer from the player doesn't undo it");
+            n = Song("x", false, 61); T.Ok(!MediaService.Hope(n, shown, false, true) && n.Position.TotalSeconds == 61, "pause: the player confirmed");
+            n = Song("x", true, 62); T.Ok(!MediaService.Hope(n, shown, false, false) && n.Playing, "pause: never confirmed, back to the truth");
+            n = Song("y", true, 0); T.Ok(!MediaService.Hope(n, shown, false, true) && n.Playing, "pause: another song started");
+            T.Ok(!MediaService.Hope(null, shown, false, true), "pause: the player closed");
+        }
+
         static Store ExpiredStore()
         {
             return new Store { Json = "{\"clientId\":\"c\",\"access\":\"a\",\"refresh\":\"r\",\"scope\":\"user-modify-playback-state\",\"expiresUtc\":\"" + DateTime.UtcNow.AddHours(-1).Ticks + "\"}" };
@@ -542,7 +566,7 @@ namespace TaskbarPlayer.Tests
 
         static async Task Run()
         {
-            SettingsDefaults();
+            SettingsDefaults(); SettingsWritten(); PressedPause();
             await ConnectionLostTests();
             await Hearts(); Retries();
             await Jumps(); await Covers(); await Address();
