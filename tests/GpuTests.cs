@@ -13,8 +13,79 @@ namespace TaskbarPlayer.Tests
             var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += delegate { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f);
         }
 
+        static void Again() { typeof(Gpu).GetField("again", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, DateTime.MinValue); }
+
+        /// <summary>What can happen while the program runs. The badge has to go on turning, whoever draws it.</summary>
+        static void Changes()
+        {
+            T.Case("changes", delegate
+            {
+                AppBadge.UseGpu = true; AppBadge.Spin = true; var b = new AppBadge(); var b2 = new AppBadge();
+                using (HwndSource w = Window(true)) using (HwndSource w2 = Window(false))
+                {
+                    w.RootVisual = b; w2.RootVisual = b2; b.Set(null, true, true, "one", Colors.Red); b2.Set(null, true, true, "one", Colors.Red); Pump(150);
+                    Action<string, bool> turns = delegate(string what, bool on) { double a = b.AngleNow, a2 = b2.AngleNow; Pump(200); T.Ok(b.AngleNow != a && b2.AngleNow != a2, what + ": both turn"); T.Ok(b.OnCard == on && b2.OnCard == on, what + (on ? ": on the card" : ": drawn by WPF")); };
+                    turns("start", true);
+                    Gpu.PretendLost = true; AppBadge.Upkeep(); turns("the card was reset", true);
+                    Pump(1500); b.Set(null, true, true, "two", Colors.Blue); for (int i = 0; i < 100 && b.PhaseNow < 0.2; i++) Pump(10);
+                    double half = b.PhaseNow; T.Ok(half >= 0.2 && half < 1, "in the middle of a turn over: " + half); Gpu.PretendLost = true; AppBadge.Upkeep(); T.Eq(0.0, b.PhaseNow, "a reset there ends it"); turns("reset in the middle of a turn", true); T.Eq(0.0, b.PhaseNow, "and it doesn't start again");
+                    Gpu.PretendRemote = true; AppBadge.Upkeep(); turns("remote desktop", false); AppBadge.Upkeep(); turns("still remote", false);
+                    Gpu.PretendRemote = false; AppBadge.Upkeep(); turns("back at the computer", true); Gpu.PretendRemote = null;
+                    string best = Gpu.AdapterName; Gpu.BadAdapters = 1; Gpu.PretendLost = true; AppBadge.Upkeep(); turns("the first card is broken", b.OnCard); Console.WriteLine("first card broken: " + (b.OnCard ? "goes on with " + Gpu.AdapterName : "WPF draws")); if (b.OnCard) T.Ok(Gpu.AdapterName != best, "another card took over");
+                    Gpu.BadAdapters = 99; Gpu.PretendLost = true; AppBadge.Upkeep(); turns("no card works", false); Gpu.BadAdapters = 0; Again(); AppBadge.Upkeep(); turns("a card is back", true);
+                    SendMessage(w.Handle, 0x31E, IntPtr.Zero, IntPtr.Zero); Pump(50); turns("Windows' compositor restarted", true);
+                    typeof(AppBadge).GetMethod("Broken", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Invoke(null, null); turns("the card failed", false); AppBadge.Upkeep(); turns("not again at once", false);
+                    Again(); AppBadge.Upkeep(); turns("and later it is tried again", true);
+                }
+            });
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+        [System.Runtime.InteropServices.DllImport("d3d11.dll", PreserveSig = false)] static extern void CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgi, out IntPtr device);
+
+        /// <summary>What Windows makes of the disc, taken from its compositor. No window is shown.</summary>
+        static byte[] Seen(global::Windows.UI.Composition.Visual v, int size)
+        {
+            IntPtr dev = (IntPtr)typeof(Gpu).GetField("device", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null), dxgi, p; var iid = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(System.Runtime.InteropServices.Marshal.QueryInterface(dev, ref iid, out dxgi)); CreateDirect3D11DeviceFromDXGIDevice(dxgi, out p);
+            var d = (global::Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice)System.Runtime.InteropServices.Marshal.GetObjectForIUnknown(p); System.Runtime.InteropServices.Marshal.Release(p); System.Runtime.InteropServices.Marshal.Release(dxgi);
+            var item = global::Windows.Graphics.Capture.GraphicsCaptureItem.CreateFromVisual(v);
+            using (var pool = global::Windows.Graphics.Capture.Direct3D11CaptureFramePool.CreateFreeThreaded(d, global::Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, item.Size)) using (var s = pool.CreateCaptureSession(item))
+            {
+                s.StartCapture(); global::Windows.Graphics.Capture.Direct3D11CaptureFrame f = null; for (int i = 0; i < 60 && f == null; i++) { Pump(25); f = pool.TryGetNextFrame(); }
+                if (f == null) return null;
+                using (f) { var t = global::Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromSurfaceAsync(f.Surface).AsTask(); while (!t.IsCompleted) Pump(5); var buf = new global::Windows.Storage.Streams.Buffer((uint)(t.Result.PixelWidth * t.Result.PixelHeight * 4)); t.Result.CopyToBuffer(buf); return System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buf); }
+            }
+        }
+
+        /// <summary>Every adapter of this computer, Microsoft's own software one, and old feature levels.</summary>
+        static void Adapters()
+        {
+            for (int i = 0; i < 8; i++) foreach (int[] levels in new[] { null, new[] { 0xa000 }, new[] { 0x9100 } })
+            {
+                Gpu.Reset(); typeof(Gpu).GetField("failures", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, 0);
+                Gpu.OnlyAdapter = i; Gpu.AllowSoftware = true; Gpu.Levels = levels; if (!Gpu.Start()) { if (levels == null) { i = 8; break; } Console.WriteLine("  adapter " + i + " level " + levels[0].ToString("x") + ": not offered, WPF would draw"); continue; }
+                string on = Gpu.AdapterName + (levels == null ? "" : ", level " + levels[0].ToString("x")) + ": ";
+                T.Case(on, delegate
+                {
+                    using (HwndSource w = Window(true)) using (var d = new GpuDisc(w.Handle))
+                    {
+                        Action<Color, DrawingContext> ring = delegate(Color c, DrawingContext dc) { dc.DrawRectangle(new SolidColorBrush(c), null, new Rect(0, 0, 40, 40)); };
+                        d.Place(0, 0, 40); d.Rest("red", 1, delegate(DrawingContext dc) { ring(Colors.Red, dc); }); d.Next("blue", 1, delegate(DrawingContext dc) { ring(Colors.Blue, dc); }); d.Visible = true;
+                        var root = (global::Windows.UI.Composition.ContainerVisual)typeof(GpuDisc).GetField("root", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(d); root.Size = new System.Numerics.Vector2(40, 40);
+                        byte[] px = Seen(root, 40); int m = (20 * 40 + 20) * 4;
+                        string got = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m + 2] > 240 && px[m] < 15, on + "the disc is seen, red (" + got + ")");
+                        d.Flip(); Pump(800); px = Seen(root, 40); string then = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m] > 240 && px[m + 2] < 15, on + "after a turn over, blue (" + then + ")");
+                        Console.WriteLine("  " + on + "red " + got + " -> blue " + then);
+                    }
+                });
+            }
+            Gpu.Reset(); Gpu.OnlyAdapter = null; Gpu.AllowSoftware = false; Gpu.Levels = null;
+        }
+
         [STAThread] static int Main()
         {
+            Settings.FolderForTests = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gpu-tests");      // the failures made here don't belong in the user's log
             bool card = Gpu.Start(); Console.WriteLine("card: " + (card ? Gpu.AdapterName : "none, WPF draws") + ", WPF tier " + (RenderCapability.Tier >> 16));
             foreach (bool layered in new[] { true, false })
             {
@@ -52,6 +123,8 @@ namespace TaskbarPlayer.Tests
                 AppBadge.UseGpu = false; AppBadge.Spin = true; var b = new AppBadge();
                 using (HwndSource w = Window(true)) { w.RootVisual = b; b.Set(null, true, true, "one", Colors.Red); Pump(200); T.Ok(!b.OnCard, "off means WPF"); double a = b.AngleNow; Pump(300); T.Ok(b.AngleNow != a, "WPF turns it"); }
             });
+            if (card) { Changes(); Adapters(); }
+            T.Eq(10, Gpu.Pause(1), "first pause"); T.Eq(600, Gpu.Pause(50), "longest pause");
             Console.WriteLine("gpu: passed " + T.Passed + ", failed " + T.Failed); return T.Failed == 0 ? 0 : 1;
         }
     }

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using global::Windows.Graphics.DirectX;
@@ -21,7 +22,7 @@ namespace TaskbarPlayer
 
         [DllImport("CoreMessaging.dll", PreserveSig = false)] static extern void CreateDispatcherQueueController(QueueOptions o, out IntPtr controller);
         [DllImport("dxgi.dll", PreserveSig = false)] static extern void CreateDXGIFactory1([MarshalAs(UnmanagedType.LPStruct)] Guid iid, out IntPtr factory);
-        [DllImport("d3d11.dll", PreserveSig = false)] static extern void D3D11CreateDevice(IntPtr adapter, int type, IntPtr software, uint flags, IntPtr levels, uint count, uint sdk, out IntPtr device, IntPtr level, out IntPtr context);
+        [DllImport("d3d11.dll", PreserveSig = false)] static extern void D3D11CreateDevice(IntPtr adapter, int type, IntPtr software, uint flags, int[] levels, uint count, uint sdk, out IntPtr device, IntPtr level, out IntPtr context);
 
         [ComImport, Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface ICompositorDesktopInterop { void CreateDesktopWindowTarget(IntPtr hwnd, [MarshalAs(UnmanagedType.Bool)] bool topmost, out IntPtr target); }
@@ -51,7 +52,7 @@ namespace TaskbarPlayer
         static object queue;                    // lives as long as the thread
         static Compositor compositor; static CompositionGraphicsDevice graphics;
         static IntPtr device, context; static UpdateSubresource fill; static RemovedReason removed;
-        static int failures;
+        static int failures; static DateTime again, started;
 
         /// <summary>The adapter the pictures are filled on, for the tests.</summary>
         public static string AdapterName { get; private set; }
@@ -64,11 +65,18 @@ namespace TaskbarPlayer
 
         static T Take<T>(IntPtr p) where T : class { try { return (T)Marshal.GetObjectForIUnknown(p); } finally { Marshal.Release(p); } }
 
-        /// <summary>False where there is no real graphics card or it keeps failing: the disc is then drawn by WPF as before.</summary>
+        /// <summary>For the tests: only this adapter (as Windows lists them, least power first), also one made of software, only up to these feature levels, a card that is gone, a remote desktop. BadAdapters: that many fail first.</summary>
+        public static int? OnlyAdapter; public static int BadAdapters; public static bool AllowSoftware, PretendLost; public static bool? PretendRemote; public static int[] Levels;
+
+        /// <summary>False over a remote desktop or where WPF has no graphics card either. Can change while the program runs.</summary>
+        public static bool Fits { get { return !(PretendRemote ?? SystemParameters.IsRemoteSession) && RenderCapability.Tier >> 16 > 0; } }
+
+        /// <summary>False where there is no graphics card that can do it: the disc is then drawn by WPF as before. After a failure it is tried again later, less and less often.</summary>
         public static bool Start()
         {
+            if (!Fits) return false;
             if (graphics != null) return true;
-            if (failures >= 3 || RenderCapability.Tier >> 16 == 0) return false;
+            if (failures > 0 && DateTime.UtcNow < again) return false;
             try
             {
                 if (queue == null && global::Windows.System.DispatcherQueue.GetForCurrentThread() == null)
@@ -76,25 +84,54 @@ namespace TaskbarPlayer
                     IntPtr q; CreateDispatcherQueueController(new QueueOptions { Size = 12, ThreadType = 2, Apartment = 0 }, out q); queue = Take<object>(q);
                 }
                 if (compositor == null) compositor = new Compositor();
-                IntPtr adapter = SavingAdapter();
-                try { D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out device, IntPtr.Zero, out context); }
-                finally { Marshal.Release(adapter); }
-                fill = Method<UpdateSubresource>(context, 48); removed = Method<RemovedReason>(device, 39);
-                IntPtr g; ((ICompositorInterop)(object)compositor).CreateGraphicsDevice(device, out g); graphics = Take<CompositionGraphicsDevice>(g);
-                return true;
+                Open(); started = DateTime.UtcNow; return true;
             }
-            catch (Exception e) { failures++; Log.Write("gpu start", e); Stop(); return false; }
+            catch (Exception e) { Log.Write("gpu start", e); Failed(); return false; }
         }
 
-        /// <summary>The adapter that uses the least power, so a laptop's big card is not woken for this.</summary>
-        static IntPtr SavingAdapter()
+        /// <summary>Something went wrong on the card: let go of it and leave it alone for a while.</summary>
+        public static void Failed()
         {
-            IntPtr factory, adapter; CreateDXGIFactory1(Factory6, out factory);
-            try { Marshal.ThrowExceptionForHR(Method<EnumByPreference>(factory, 29)(factory, 0, 1, Adapter1, out adapter)); }
+            if (graphics != null && (DateTime.UtcNow - started).TotalMinutes > 10) failures = 0;      // it had worked well
+            failures++; again = DateTime.UtcNow.AddSeconds(Pause(failures)); Reset();
+        }
+
+        /// <summary>Seconds until the next try: 10, 20, 40 and so on, up to 10 minutes.</summary>
+        public static int Pause(int failures) { return Math.Min(600, 5 << Math.Min(failures, 8)); }
+
+        /// <summary>Takes the first adapter that really fills a picture. The one that uses the least power comes first, so a laptop's big card is not woken for this.</summary>
+        static void Open()
+        {
+            IntPtr factory; CreateDXGIFactory1(Factory6, out factory); Exception why = null;
+            try
+            {
+                for (int i = OnlyAdapter ?? 0; i < 16; i++)
+                {
+                    IntPtr adapter; if (Method<EnumByPreference>(factory, 29)(factory, (uint)i, 1, Adapter1, out adapter) < 0) break;
+                    try
+                    {
+                        AdapterDesc d; Marshal.ThrowExceptionForHR(Method<GetDesc1>(adapter, 10)(adapter, out d));
+                        if ((d.Flags & 2) != 0 && !AllowSoftware) continue;
+                        if (i < BadAdapters) throw new InvalidOperationException("a test");
+                        IntPtr g; D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0x20, Levels, Levels == null ? 0 : (uint)Levels.Length, 7, out device, IntPtr.Zero, out context);
+                        fill = Method<UpdateSubresource>(context, 48); removed = Method<RemovedReason>(device, 39);
+                        ((ICompositorInterop)(object)compositor).CreateGraphicsDevice(device, out g); graphics = Take<CompositionGraphicsDevice>(g);
+                        using (var trial = Surface(16)) Paint(trial, 16, delegate(DrawingContext dc) { dc.DrawRectangle(Brushes.Red, null, new Rect(0, 0, 16, 16)); });
+                        Marshal.ThrowExceptionForHR(removed(device)); AdapterName = d.Name; return;
+                    }
+                    catch (Exception e) { why = e; Log.Write("gpu adapter " + i, e); Stop(); }
+                    finally { Marshal.Release(adapter); }
+                    if (OnlyAdapter != null) break;
+                }
+            }
             finally { Marshal.Release(factory); }
-            AdapterDesc d; int hr = Method<GetDesc1>(adapter, 10)(adapter, out d);
-            if (hr < 0 || (d.Flags & 2) != 0) { Marshal.Release(adapter); throw new NotSupportedException("no graphics card"); }
-            AdapterName = d.Name; return adapter;
+            throw new NotSupportedException("no graphics card for the disc", why);
+        }
+
+        /// <summary>Everything new at the next start, also the connection to Windows' own compositor.</summary>
+        public static void Reset()
+        {
+            Stop(); if (compositor != null) { try { compositor.Dispose(); } catch (Exception) { } compositor = null; }
         }
 
         static void Stop()
@@ -108,8 +145,8 @@ namespace TaskbarPlayer
         /// <summary>After a driver update or a reset of the card the pictures are gone. True when that happened; the discs then start again.</summary>
         public static bool Lost()
         {
-            if (device == IntPtr.Zero || removed(device) >= 0) return false;
-            Stop(); return true;
+            if (device == IntPtr.Zero || !PretendLost && removed(device) >= 0) return false;
+            PretendLost = false; Reset(); return true;
         }
 
         public static DesktopWindowTarget Target(IntPtr window)

@@ -61,8 +61,8 @@ namespace TaskbarPlayer
             SetResourceReference(LineBrushProperty, "Line");
 
             IsVisibleChanged += delegate { if (IsVisible) Redraw(); else if (gpu != null) gpu.Visible = false; SyncAnimation(); };
-            Loaded += delegate { HookSystem(true); Attach(); Redraw(); SyncAnimation(); };
-            Unloaded += delegate { HookSystem(false); late.Stop(); StopSpin(); Release(); };
+            Loaded += delegate { HookSystem(true); if (!all.Contains(this)) all.Add(this); Attach(); Redraw(); SyncAnimation(); };
+            Unloaded += delegate { HookSystem(false); all.Remove(this); late.Stop(); StopSpin(); Release(); };
             LayoutUpdated += delegate { if (gpu != null && IsVisible && Moved()) Redraw(); };
             late.Tick += OnLate; landing.Tick += delegate { landing.Stop(); if (flipping) Landed(); };
             Redraw();
@@ -177,7 +177,7 @@ namespace TaskbarPlayer
 
         /// <summary>Off: WPF draws the disc, as it does by itself where there is no graphics card.</summary>
         public static bool UseGpu = true;
-        static readonly List<AppBadge> onGpu = new List<AppBadge>();
+        static readonly List<AppBadge> all = new List<AppBadge>();      // in a window now
         public bool OnCard { get { return gpu != null; } }
 
         /// <summary>Degrees the disc has turned, and how far a turn over has come (0 to 1).</summary>
@@ -190,8 +190,9 @@ namespace TaskbarPlayer
             var window = PresentationSource.FromVisual(this) as HwndSource;
             if (window == null || !Gpu.Start()) return;
             try { gpu = new GpuDisc(window.Handle); }
-            catch (Exception e) { Log.Write("gpu disc", e); return; }
-            StopWpfSpin(); turned = Norm(spin.Angle); turning.Reset(); iconKey = null; onGpu.Add(this); Layers();
+            catch (Exception e) { Log.Write("gpu disc", e); Broken(); return; }
+            window.AddHook(Hook); listening = window;
+            StopWpfSpin(); turned = Norm(spin.Angle); turning.Reset(); iconKey = null; Layers();
         }
 
         /// <summary>Lets go of the window. Call before it is destroyed.</summary>
@@ -199,14 +200,37 @@ namespace TaskbarPlayer
         {
             if (gpu == null) return;
             if (flipping) { flipping = false; shown = target; landing.Stop(); }
-            spin.Angle = AngleNow; gpu.Dispose(); gpu = null; animating = false; turning.Reset(); onGpu.Remove(this); Layers();
+            spin.Angle = AngleNow; gpu.Dispose(); gpu = null; animating = false; turning.Reset(); Layers();
+            if (listening != null) { listening.RemoveHook(Hook); listening = null; }
         }
 
-        /// <summary>From time to time: after a driver update the discs start again on the card.</summary>
+        HwndSource listening;
+        IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+        {
+            if (msg == 0x31E) Dispatcher.BeginInvoke(new Action(delegate { Restart(true); }));      // WM_DWMCOMPOSITIONCHANGED: the part of Windows that shows the disc has started again
+            return IntPtr.Zero;
+        }
+
+        /// <summary>From time to time: after a driver update or a card that was unplugged the discs start again on a card that is there; over a remote desktop WPF draws them.</summary>
         public static void Upkeep()
         {
-            if (!Gpu.Lost()) return;
-            foreach (AppBadge b in onGpu.ToArray()) { b.Release(); b.Attach(); b.Redraw(); b.SyncAnimation(); }
+            if (Gpu.Lost() || !Gpu.Fits) { Restart(false); return; }
+            foreach (AppBadge b in all.ToArray()) if (b.gpu == null && UseGpu) { b.Attach(); if (b.gpu != null) { b.Redraw(); b.SyncAnimation(); } }
+        }
+
+        static void Restart(bool anew)
+        {
+            var was = new List<AppBadge>(); foreach (AppBadge b in all) if (b.gpu != null) was.Add(b);
+            foreach (AppBadge b in was) b.Release();
+            if (anew && was.Count > 0) Gpu.Reset();
+            foreach (AppBadge b in was) { b.Attach(); b.Redraw(); b.SyncAnimation(); }
+        }
+
+        /// <summary>The card failed: every disc goes over to WPF, and Upkeep tries again later.</summary>
+        static void Broken()
+        {
+            foreach (AppBadge b in all.ToArray()) if (b.gpu != null) { b.Release(); b.Redraw(); b.SyncAnimation(); }
+            Gpu.Failed();
         }
 
         /// <summary>False when WPF has to draw, also when the card failed just now.</summary>
@@ -214,7 +238,7 @@ namespace TaskbarPlayer
         {
             if (gpu == null) return false;
             try { act(); return true; }
-            catch (Exception e) { Log.Write("gpu disc", e); Release(); Redraw(); SyncAnimation(); return false; }
+            catch (Exception e) { Log.Write("gpu disc", e); Broken(); return false; }
         }
 
         /// <summary>Who draws: the card draws everything, or WPF the disc (or the one turning over) and the icon.</summary>
