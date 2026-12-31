@@ -1,8 +1,8 @@
-using System; using System.Collections.Generic;
+using System; using System.Collections.Generic; using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Media; using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using global::Windows.Graphics.DirectX;
 using global::Windows.UI.Composition;
@@ -180,7 +180,7 @@ namespace TaskbarPlayer
     public sealed class GpuDisc : IDisposable
     {
         public const double FlipSeconds = 0.7, TurnSeconds = 6;
-        public static int Steps = 90;                         // of the spin, in a second
+        public static int Steps = 60;                         // of the spin, in a second
         const float Eye = 2.5f, Soft = 0.35f;                // as FlipLayer has them
 
         sealed class Ring { public CompositionDrawingSurface Surface; public CompositionSurfaceBrush Brush; public object Key; }
@@ -264,31 +264,57 @@ namespace TaskbarPlayer
 
         public bool Visible { get { return root.IsVisible; } set { if (root.IsVisible != value) root.IsVisible = value; } }
 
+        // An animation of Windows' own makes it work on every picture of the screen, 180 times a second on a fast one, also where nothing has moved.
+        // So the plain spin, which is slow, is moved from here in small steps, and only a turn over is left to Windows.
+        static readonly List<GpuDisc> spins = new List<GpuDisc>(); static DispatcherTimer steps; public static Action Failed;
+        readonly Stopwatch clock = new Stopwatch(); double angle; bool turningOver;
+        float Angle { get { return (float)((angle + clock.Elapsed.TotalSeconds * 360 / TurnSeconds) % 360); } }
+
         public void Spin(bool on)
         {
             if (on == spinning) return;
             spinning = on;
-            if (!on) { state.StopAnimation("Angle"); return; }        // stays where it is
-            var a = Gpu.Compositor.CreateScalarKeyFrameAnimation();
-            a.InsertExpressionKeyFrame(0, "this.StartingValue"); a.InsertExpressionKeyFrame(1, "this.StartingValue + 360", Gpu.Compositor.CreateStepEasingFunction((int)(TurnSeconds * Steps)));      // a step is a fifth of a pixel: not seen, and a fast screen is not redrawn for less
-            a.Duration = TimeSpan.FromSeconds(TurnSeconds); a.IterationBehavior = AnimationIterationBehavior.Forever; state.StartAnimation("Angle", a);
+            if (on)
+            {
+                clock.Restart(); spins.Add(this);
+                if (steps == null) { steps = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000 / Steps - 1) }; steps.Tick += delegate { Step(); }; }
+                steps.Start(); if (turningOver) Glide(); return;
+            }
+            angle = Angle; clock.Reset(); Still(); if (turningOver) state.StopAnimation("Angle");
+            state.InsertScalar("Angle", (float)angle);
+        }
+
+        void Still() { spins.Remove(this); if (spins.Count == 0 && steps != null) steps.Stop(); }
+
+        static void Step()
+        {
+            try { foreach (GpuDisc d in spins) if (!d.turningOver) d.state.InsertScalar("Angle", d.Angle); }
+            catch (Exception e) { steps.Stop(); Log.Write("gpu spin", e); if (Failed != null) Failed(); }
+        }
+
+        /// <summary>While it turns over, the spin goes at the pace of the screen too.</summary>
+        void Glide()
+        {
+            var a = Gpu.Compositor.CreateScalarKeyFrameAnimation(); float now = Angle;
+            a.InsertKeyFrame(0, now); a.InsertKeyFrame(1, now + 360, Gpu.Compositor.CreateLinearEasingFunction()); a.Duration = TimeSpan.FromSeconds(TurnSeconds); state.StartAnimation("Angle", a);
         }
 
         public void Next(object key, double scale, Action<DrawingContext> draw) { Fill(back, key, scale, draw); }
 
         public void Flip()
         {
-            Compositor c = Gpu.Compositor; state.InsertScalar("Phase", 0); foreach (var b in bound) b(true); next.IsVisible = true;
+            Compositor c = Gpu.Compositor; state.InsertScalar("Phase", 0); foreach (var b in bound) b(true); next.IsVisible = true; turningOver = true; if (spinning) Glide();
             var a = c.CreateScalarKeyFrameAnimation(); a.InsertKeyFrame(0, 0);
             a.InsertKeyFrame(1, 1, c.CreateCubicBezierEasingFunction(new Vector2(0.3642f, 0), new Vector2(0.6358f, 1)));      // a sine, slow at both ends
             a.Duration = TimeSpan.FromSeconds(FlipSeconds); state.StartAnimation("Phase", a);
         }
 
         /// <summary>Before Rest, in the same breath: what is on the screen doesn't change.</summary>
-        public void Land() { next.IsVisible = false; state.StopAnimation("Phase"); state.InsertScalar("Phase", 0); foreach (var b in bound) b(false); plate.TransformMatrix = Matrix4x4.Identity; }
+        public void Land() { next.IsVisible = false; state.StopAnimation("Phase"); state.InsertScalar("Phase", 0); if (turningOver && spinning) { state.StopAnimation("Angle"); state.InsertScalar("Angle", Angle); } turningOver = false; foreach (var b in bound) b(false); plate.TransformMatrix = Matrix4x4.Identity; }
 
         public void Dispose()
         {
+            Still();
             try { if (target != null) { target.Root = null; target.Dispose(); } if (root != null) root.Dispose(); } catch (Exception) { }       // the card may be gone
         }
     }

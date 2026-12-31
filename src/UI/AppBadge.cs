@@ -218,6 +218,8 @@ namespace TaskbarPlayer
             foreach (AppBadge b in all.ToArray()) if (b.gpu == null && UseGpu) { b.Attach(); if (b.gpu != null) { b.Redraw(); b.SyncAnimation(); } }
         }
 
+        static AppBadge() { GpuDisc.Failed = Broken; }
+
         static void Restart(bool anew)
         {
             var was = new List<AppBadge>(); foreach (AppBadge b in all) if (b.gpu != null) was.Add(b);
