@@ -256,7 +256,7 @@ namespace TaskbarPlayer
         void Publish(NowPlaying n)
         {
             NowPlaying old = Current;
-            if (hoped != null && !Hope(n, old, hoped.Value, DateTime.UtcNow < hopeUntil)) hoped = null;
+            if (hoped != null && !Hope(n, old, hoped.Value, DateTime.UtcNow < hopeUntil, holdHope)) { hoped = null; holdHope = false; }
             if (old != null && (n == null || n.Key != old.Key))
             {
                 bool heard = (DateTime.UtcNow - shownSince).TotalSeconds >= 3;       // songs skipped on the way don't count
@@ -369,7 +369,7 @@ namespace TaskbarPlayer
                     await Within(Copy(net, ms), 3000);
                     if (ms.Length == 0) return null;
                     ms.Position = 0;
-                    return await Task.Run(delegate      // not on the UI thread: this is the very moment the disc turns over
+                    return await OnArtThread<BitmapSource>(delegate      // not on the UI thread: this is the very moment the disc turns over
                     {
                         var b = new BitmapImage();
                         b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
@@ -381,29 +381,75 @@ namespace TaskbarPlayer
             catch (Exception) { return null; }     // a missing or broken cover is normal
         }
 
+        static readonly Queue<Action> artJobs = new Queue<Action>();
+        static Thread artThread;
+
+        static Task<R> OnArtThread<R>(Func<R> work)
+        {
+            var done = new TaskCompletionSource<R>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (artJobs)
+            {
+                if (artThread == null)
+                {
+                    var t = new Thread(ArtLoop) { IsBackground = true };
+                    t.SetApartmentState(ApartmentState.STA);
+                    t.Start();
+                    artThread = t;
+                }
+                artJobs.Enqueue(delegate
+                {
+                    try { done.SetResult(work()); }
+                    catch (Exception e) { done.SetException(e); }
+                });
+                Monitor.Pulse(artJobs);
+            }
+            return done.Task;
+        }
+
+        static void ArtLoop()
+        {
+            for (;;)
+            {
+                Action job;
+                lock (artJobs)
+                {
+                    while (artJobs.Count == 0) Monitor.Wait(artJobs);
+                    job = artJobs.Dequeue();
+                }
+                job();
+            }
+        }
+
         static async Task<bool> Copy(Stream from, Stream to) { await from.CopyToAsync(to); return true; }
 
         void Skip() { var s = Skipped; if (s != null) s(); }
 
-        bool? hoped; DateTime hopeUntil; int hopes;      // what play or pause should lead to, until the player confirms it
+        bool? hoped; DateTime hopeUntil; int hopes; bool holdHope;      // what play or pause should lead to, until the player confirms it
 
         /// <summary>Shows the new state at once; players confirm it only after a moment.</summary>
         public async void Toggle()
         {
             NowPlaying n = Current; if (session == null || n == null) return;
-            int mine = ++hopes; hoped = !n.Playing; hopeUntil = DateTime.UtcNow.AddSeconds(1.5);
+            int mine = ++hopes; holdHope = hoped != null && DateTime.UtcNow < hopeUntil;
+            hoped = !n.Playing; hopeUntil = DateTime.UtcNow.AddSeconds(1.5);
             n.Position = n.PositionNow(); n.PositionAt = DateTime.UtcNow; n.Playing = hoped.Value;
             var c = Changed; if (c != null) c();
             bool done = await Send(delegate(GlobalSystemMediaTransportControlsSession s) { return s.TryTogglePlayPauseAsync().AsTask(); });
             if (done) await Task.Delay(1600);
             if (mine != hopes || hoped == null) return;
-            hoped = null; Request(false);                // refused, or never confirmed: back to what the player says
+            hoped = null; holdHope = false; Request(false);                // refused, or never confirmed: back to what the player says
         }
 
         /// <summary>While the player still tells the old state of the same song, the hoped one stays on screen. False when there is nothing left to wait for.</summary>
         public static bool Hope(NowPlaying n, NowPlaying shown, bool hoped, bool inTime)
         {
-            if (n == null || shown == null || n.Key != shown.Key || n.Playing == hoped || !inTime) return false;
+            return Hope(n, shown, hoped, inTime, false);
+        }
+
+        public static bool Hope(NowPlaying n, NowPlaying shown, bool hoped, bool inTime, bool hold)
+        {
+            if (n == null || shown == null || n.Key != shown.Key || !inTime) return false;
+            if (n.Playing == hoped) return hold;
             n.Playing = hoped; n.Position = shown.Position; n.PositionAt = shown.PositionAt; return true;
         }
 

@@ -426,6 +426,9 @@ namespace TaskbarPlayer.Tests
             n = Song("x", true, 62); T.Ok(!MediaService.Hope(n, shown, false, false) && n.Playing, "pause: never confirmed, back to the truth");
             n = Song("y", true, 0); T.Ok(!MediaService.Hope(n, shown, false, true) && n.Playing, "pause: another song started");
             T.Ok(!MediaService.Hope(null, shown, false, true), "pause: the player closed");
+            shown = Song("x", true, 60); n = Song("x", true, 58);
+            NowPlaying late = Song("x", false, 59), expired = Song("x", true, 61);
+            T.Ok(MediaService.Hope(n, shown, true, true, true) && n.Playing && n.Position.TotalSeconds == 58 && MediaService.Hope(late, shown, true, true, true) && late.Playing && late.Position == shown.Position && !MediaService.Hope(expired, shown, true, false, true) && !MediaService.Hope(Song("y", true, 0), shown, true, true, true), "pause then play: matching state keeps hope until time runs out");
         }
 
         static Store ExpiredStore()

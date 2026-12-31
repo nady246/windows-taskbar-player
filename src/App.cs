@@ -53,6 +53,7 @@ namespace TaskbarPlayer
                 var wait = ThreadPool.RegisterWaitForSingleObject(show, delegate { app.Dispatcher.BeginInvoke(new Action(app.ShowPanel)); }, null, -1, false);
                 app.Startup += delegate { app.Begin(!AutoStart.LaunchedByWindows); };
                 int code = app.Run();
+                Settings.Flush();
                 wait.Unregister(null);
                 return code;
             }

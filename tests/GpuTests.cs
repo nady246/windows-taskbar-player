@@ -1,5 +1,5 @@
 // The disc on the graphics card, in windows that are never shown. Built against TaskbarPlayer.exe. What it looks like is checked in tests\live.
-using System; using System.Diagnostics; using System.Windows; using System.Windows.Interop; using System.Windows.Media; using System.Windows.Threading;
+using System; using System.Diagnostics; using System.Linq; using System.Windows; using System.Windows.Interop; using System.Windows.Media; using System.Windows.Threading;
 namespace TaskbarPlayer.Tests
 {
     static class GpuTests
@@ -13,6 +13,13 @@ namespace TaskbarPlayer.Tests
             var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += delegate { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f);
         }
 
+        static object Field(object o, string n) { return o.GetType().GetField(n, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(o); }
+        /// <summary>The angle Windows was really given for the disc.</summary>
+        static double Shown(AppBadge b) { object g = Field(b, "gpu"); if (g == null) return double.NaN; float v; ((global::Windows.UI.Composition.CompositionPropertySet)Field(g, "state")).TryGetScalar("Angle", out v); return v; }
+        static bool Near(double a, double b) { double d = Math.Abs(a - b) % 360; return Math.Min(d, 360 - d) < 6; }
+        /// <summary>Real cards in this computer, told by Windows and not by the program.</summary>
+        static int Cards() { int n = 0; using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")) foreach (string s in k.GetSubKeyNames()) try { using (var c = k.OpenSubKey(s)) if (((c.GetValue("MatchingDeviceId") as string) ?? "").StartsWith("pci", StringComparison.OrdinalIgnoreCase)) n++; } catch (System.Security.SecurityException) { } return n; }
+
         static void Again() { typeof(Gpu).GetField("again", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, DateTime.MinValue); }
 
         /// <summary>What can happen while the program runs. The badge has to go on turning, whoever draws it.</summary>
@@ -24,14 +31,14 @@ namespace TaskbarPlayer.Tests
                 using (HwndSource w = Window(true)) using (HwndSource w2 = Window(false))
                 {
                     w.RootVisual = b; w2.RootVisual = b2; b.Set(null, true, true, "one", Colors.Red); b2.Set(null, true, true, "one", Colors.Red); Pump(150);
-                    Action<string, bool> turns = delegate(string what, bool on) { double a = b.AngleNow, a2 = b2.AngleNow; Pump(200); T.Ok(b.AngleNow != a && b2.AngleNow != a2, what + ": both turn"); T.Ok(b.OnCard == on && b2.OnCard == on, what + (on ? ": on the card" : ": drawn by WPF")); };
+                    Action<string, bool> turns = delegate(string what, bool on) { double a = b.AngleNow, a2 = b2.AngleNow, s1 = Shown(b), s2 = Shown(b2); Pump(200); if (on) T.Ok(Shown(b) != s1 && Shown(b2) != s2, what + ": both turn on the card itself"); if (on) T.Ok(Near(Shown(b), b.AngleNow) && Near(Shown(b2), b2.AngleNow), what + ": the card shows the angle the program thinks (" + Shown(b) + ", " + b.AngleNow + ")"); T.Ok(b.AngleNow != a && b2.AngleNow != a2, what + ": both turn"); T.Ok(b.OnCard == on && b2.OnCard == on, what + (on ? ": on the card" : ": drawn by WPF")); };
                     turns("start", true);
                     Gpu.PretendLost = true; AppBadge.Upkeep(); turns("the card was reset", true);
                     Pump(1500); b.Set(null, true, true, "two", Colors.Blue); for (int i = 0; i < 100 && b.PhaseNow < 0.2; i++) Pump(10);
                     double half = b.PhaseNow; T.Ok(half >= 0.2 && half < 1, "in the middle of a turn over: " + half); Gpu.PretendLost = true; AppBadge.Upkeep(); T.Eq(0.0, b.PhaseNow, "a reset there ends it"); turns("reset in the middle of a turn", true); T.Eq(0.0, b.PhaseNow, "and it doesn't start again");
                     Gpu.PretendRemote = true; AppBadge.Upkeep(); turns("remote desktop", false); AppBadge.Upkeep(); turns("still remote", false);
                     Gpu.PretendRemote = false; AppBadge.Upkeep(); turns("back at the computer", true); Gpu.PretendRemote = null;
-                    string best = Gpu.AdapterName; Gpu.BadAdapters = 1; Gpu.PretendLost = true; AppBadge.Upkeep(); turns("the first card is broken", b.OnCard); Console.WriteLine("first card broken: " + (b.OnCard ? "goes on with " + Gpu.AdapterName : "WPF draws")); if (b.OnCard) T.Ok(Gpu.AdapterName != best, "another card took over");
+                    string best = Gpu.AdapterName; Gpu.BadAdapters = 1; Gpu.PretendLost = true; AppBadge.Upkeep(); int cards = Cards(); turns("the first card is broken", cards > 1); Console.WriteLine("first card broken: " + (b.OnCard ? "goes on with " + Gpu.AdapterName : "WPF draws")); if (b.OnCard) T.Ok(Gpu.AdapterName != best, "another card took over");
                     Gpu.BadAdapters = 99; Gpu.PretendLost = true; AppBadge.Upkeep(); turns("no card works", false); Gpu.BadAdapters = 0; Again(); AppBadge.Upkeep(); turns("a card is back", true);
                     SendMessage(w.Handle, 0x31E, IntPtr.Zero, IntPtr.Zero); Pump(50); turns("Windows' compositor restarted", true);
                     typeof(AppBadge).GetMethod("Broken", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Invoke(null, null); turns("the card failed", false); AppBadge.Upkeep(); turns("not again at once", false);
@@ -75,6 +82,8 @@ namespace TaskbarPlayer.Tests
                         var root = (global::Windows.UI.Composition.ContainerVisual)typeof(GpuDisc).GetField("root", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(d); root.Size = new System.Numerics.Vector2(40, 40);
                         byte[] px = Seen(root, 40); int m = (20 * 40 + 20) * 4;
                         string got = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m + 2] > 240 && px[m] < 15, on + "the disc is seen, red (" + got + ")");
+                        d.Rest("half", 1, delegate(DrawingContext dc) { ring(Colors.Red, dc); dc.DrawRectangle(Brushes.Lime, null, new Rect(0, 0, 40, 20)); }); Pump(100); byte[] still = Seen(root, 40), again = Seen(root, 40); T.Ok(still != null && again != null && still.SequenceEqual(again), on + "at rest nothing moves");
+                        d.Spin(true); Pump(1500); byte[] moved = Seen(root, 40); d.Spin(false); Pump(100); byte[] stop1 = Seen(root, 40), stop2 = Seen(root, 40); T.Ok(moved != null && !moved.SequenceEqual(still), on + "the picture turns"); T.Ok(stop1.SequenceEqual(stop2), on + "and stops");
                         d.Flip(); Pump(800); px = Seen(root, 40); string then = px == null ? "nothing" : px[m + 2] + "," + px[m + 1] + "," + px[m]; T.Ok(px != null && px[m] > 240 && px[m + 2] < 15, on + "after a turn over, blue (" + then + ")");
                         Console.WriteLine("  " + on + "red " + got + " -> blue " + then);
                     }

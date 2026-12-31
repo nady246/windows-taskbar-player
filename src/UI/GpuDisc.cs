@@ -175,7 +175,7 @@ namespace TaskbarPlayer
 
     /// <summary>
     /// One disc, shown and turned by Windows itself on the graphics card, at the pace of the screen. This program only says when to start and stop,
-    /// so a busy moment here never makes the disc stutter. It lies over what WPF draws in the window, so the icon in its middle is here too.
+    /// so a busy moment here never makes a turn over stutter; the slow spin is moved from here in small steps. It lies over what WPF draws in the window, so the icon in its middle is here too.
     /// </summary>
     public sealed class GpuDisc : IDisposable
     {
@@ -190,7 +190,8 @@ namespace TaskbarPlayer
         Ring front = new Ring(), back = new Ring(); CompositionDrawingSurface iconSurface;
         float size; int ringBits, iconBits; bool spinning;
 
-        public GpuDisc(IntPtr window)
+        /// <summary>start: the angle the disc has now, so it goes on from there.</summary>
+        public GpuDisc(IntPtr window, double start = 0)
         {
             Compositor c = Gpu.Compositor; target = Gpu.Target(window);
             try
@@ -200,7 +201,7 @@ namespace TaskbarPlayer
                 root.Children.InsertAtTop(plate); root.Children.InsertAtTop(icon); plate.Children.InsertAtTop(now); plate.Children.InsertAtTop(next);
                 front.Brush = c.CreateSurfaceBrush(); back.Brush = c.CreateSurfaceBrush(); front.Brush.Stretch = back.Brush.Stretch = CompositionStretch.Fill;
                 iconBrush = c.CreateSurfaceBrush(); iconBrush.Stretch = CompositionStretch.None; icon.Brush = iconBrush;
-                state = c.CreatePropertySet(); state.InsertScalar("Angle", 0); state.InsertScalar("Phase", 0); state.InsertScalar("Reach", 1);
+                state = c.CreatePropertySet(); angle = start; state.InsertScalar("Angle", (float)start); state.InsertScalar("Phase", 0); state.InsertScalar("Reach", 1);
 
                 // the same view of a turning disc as FlipLayer.Seen: the left edge comes forward; past the middle the back is seen, with the light as it will rest
                 const string turn = "s.Phase * 3.14159265", small = "(1 - 0.085 * Sin(" + turn + "))", wide = "Abs(Cos(" + turn + ")) * " + small;

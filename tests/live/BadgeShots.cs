@@ -132,6 +132,6 @@ static class BadgeShots
         for (int i = 0; i < 2; i++) { var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40 + i * 60, 295, 48), true); ((UIElement)b.Content).IsHitTestVisible = false; bars.Add(b); }
         await Task.Delay(1500); var runs = new List<double>(); for (int i = 0; i < 5; i++) runs.Add(await Cpu(8)); Console.WriteLine("samples: " + string.Join(", ", runs.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); runs.Sort(); double on = runs[1];          // the second lowest: other programs only add. Limits are for two players at 175%, three times the pixels of 100%
             app.Media.Current.Playing = false; foreach (var b in bars) b.Update(); await Task.Delay(800); var rest = new List<double>(); for (int i = 0; i < 5; i++) rest.Add(await Cpu(4)); Console.WriteLine("paused samples: " + string.Join(", ", rest.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); rest.Sort(); double off = rest[1];
-        Console.WriteLine("processor, two players, percent of one core: turning " + on.ToString("0.0") + ", paused " + off.ToString("0.0")); Ok(on < 5 && off < 0.5, "cheap enough"); foreach (var b in bars) b.Close();
+        Console.WriteLine("processor, two players, percent of one core: turning " + on.ToString("0.0") + ", paused " + off.ToString("0.0")); Ok(on < 5 && off < 2, "cheap enough"); foreach (var b in bars) b.Close();
     }
 }

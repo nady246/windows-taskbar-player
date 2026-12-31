@@ -189,10 +189,11 @@ namespace TaskbarPlayer
             if (gpu != null || !UseGpu || !IsLoaded) return;
             var window = PresentationSource.FromVisual(this) as HwndSource;
             if (window == null || !Gpu.Start()) return;
-            try { gpu = new GpuDisc(window.Handle); }
-            catch (Exception e) { Log.Write("gpu disc", e); Broken(); return; }
+            StopWpfSpin(); double from = Norm(spin.Angle);
+            try { gpu = new GpuDisc(window.Handle, from); }
+            catch (Exception e) { Log.Write("gpu disc", e); Broken(); SyncAnimation(); return; }
             window.AddHook(Hook); listening = window;
-            StopWpfSpin(); turned = Norm(spin.Angle); turning.Reset(); iconKey = null; Layers();
+            turned = from; turning.Reset(); iconKey = null; Layers();
         }
 
         /// <summary>Lets go of the window. Call before it is destroyed.</summary>
