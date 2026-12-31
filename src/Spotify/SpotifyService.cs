@@ -388,6 +388,9 @@ namespace TaskbarPlayer
             if (notify) RaiseLost();
         }
 
+        /// <summary>The question about the volume that is on its way, or null.</summary>
+        public Task VolumeOnItsWay { get { return volumeLook == null || volumeLook.IsCompleted ? null : volumeLook; } }
+
         /// <summary>Asks for the volume, unless the user is changing it: right after a change the server still has the old one.</summary>
         public Task RefreshVolumeAsync()
         {

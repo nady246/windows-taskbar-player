@@ -15,7 +15,7 @@ TASKBAR PLAYER places a small, fixed media bar beside the Start button on the Wi
 • Switches between full, compact, and artwork-only modes based on free space; moves near the clock if needed, and hides when there is no room.
 • Hides automatically with the taskbar during auto-hide or full-screen apps, and while the Start menu is open.
 • Click the bar to open an upward panel with artwork, progress, previous/play/pause/next, recently played tracks, and settings.
-• Optional Spotify integration: a short guide helps you connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add the current song to Liked Songs with the heart button. An empty heart fills when you press it. A song that is already in Liked Songs shows a filled heart. The button does not remove songs. A small volume button beside it changes Spotify's own volume: drag it, or click for a full slider.
+• Optional Spotify integration: a short guide helps you connect with your own Client ID from developer.spotify.com (Premium required) to view the queue, jump to a track in it, and add the current song to Liked Songs with the heart button. An empty heart fills when you press it. A song that is already in Liked Songs shows a filled heart. The button does not remove songs. In the panel, a small volume button beside it changes Spotify's own volume: drag it, or click for a full slider.
 • Without Spotify, the panel shows recently played tracks.
 • Runs as a transparent window above the taskbar without modifying or injecting code into Explorer.
 • Hover over the bar and click X to close the app.
@@ -27,7 +27,7 @@ TASKBAR PLAYER is an unofficial app and is not made by, endorsed by, or affiliat
 
 ### What's New (1.3.0)
 
-• New volume button beside the heart, for Spotify's own volume. Drag it up or down to change the volume, or click it to open a full slider. Needs the Spotify connection and a playing device that lets apps change its volume.
+• New volume button beside the heart in the panel that opens from the bar, for Spotify's own volume. Drag it up or down to change the volume, or click it to open a full slider. Needs the Spotify connection and a playing device that lets apps change its volume.
 
 ### Product Features
 
@@ -62,7 +62,7 @@ TASKBAR PLAYER מציג סרגל מדיה קטן וקבוע לצד כפתור St
 • עובר בין שלושה מצבים לפי המקום הפנוי: מלא, קומפקטי או עטיפה בלבד. כשאין מקום ליד Start עובר לרווח הפנוי ליד השעון, וכשאין מקום בכלל מוסתר.
 • מוסתר יחד עם שורת המשימות במצב הסתרה אוטומטית או מסך מלא, וגם כשתפריט Start פתוח.
 • לחיצה על הסרגל פותחת חלונית עם עטיפה, התקדמות, הקודם/השהיה/הבא, מה שהתנגן קודם והגדרות.
-• חיבור אופציונלי ל-Spotify: מדריך קצר עוזר להתחבר עם Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium), כדי להציג את התור, לעבור לשיר מתוכו ולהוסיף את השיר הנוכחי ל״שירים שאהבתי״ עם כפתור הלב. לב ריק מתמלא בלחיצה. שיר שכבר נמצא ב״שירים שאהבתי״ מוצג עם לב מלא. הכפתור לא מסיר שירים. כפתור ווליום קטן לידו משנה את הווליום של Spotify עצמו: גוררים אותו, או לוחצים לסליידר מלא.
+• חיבור אופציונלי ל-Spotify: מדריך קצר עוזר להתחבר עם Client ID אישי שנוצר ב-developer.spotify.com (נדרש מנוי Premium), כדי להציג את התור, לעבור לשיר מתוכו ולהוסיף את השיר הנוכחי ל״שירים שאהבתי״ עם כפתור הלב. לב ריק מתמלא בלחיצה. שיר שכבר נמצא ב״שירים שאהבתי״ מוצג עם לב מלא. הכפתור לא מסיר שירים. בחלונית, כפתור ווליום קטן לידו משנה את הווליום של Spotify עצמו: גוררים אותו, או לוחצים לסליידר מלא.
 • ללא חיבור ל-Spotify, החלונית מציגה את רשימת הפריטים שהתנגנו קודם.
 • פועל כחלון שקוף מעל שורת המשימות בלי לגעת ב-Explorer ובלי להזריק קוד.
 • מעבר עם העכבר מציג כפתור X לסגירת האפליקציה.
@@ -74,7 +74,7 @@ TASKBAR PLAYER היא אפליקציה לא רשמית, ואינה מיוצרת 
 
 ### מה חדש (1.3.0)
 
-• כפתור ווליום חדש ליד הלב, לווליום של Spotify עצמו. גוררים אותו למעלה או למטה כדי לשנות את הווליום, או לוחצים כדי לפתוח סליידר מלא. נדרש חיבור ל-Spotify, ומכשיר ניגון שמאפשר לאפליקציות לשנות את הווליום שלו.
+• כפתור ווליום חדש ליד הלב בחלונית שנפתחת מהסרגל, לווליום של Spotify עצמו. גוררים אותו למעלה או למטה כדי לשנות את הווליום, או לוחצים כדי לפתוח סליידר מלא. נדרש חיבור ל-Spotify, ומכשיר ניגון שמאפשר לאפליקציות לשנות את הווליום שלו.
 
 ### תכונות המוצר
 

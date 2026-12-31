@@ -20,13 +20,14 @@ static class VolumeShots
     }
     sealed class Web : HttpMessageHandler
     {
-        public string Device = "{\"supports_volume\":true,\"volume_percent\":57}"; public List<int> Puts = new List<int>(); public HttpStatusCode PutStatus = HttpStatusCode.NoContent;
+        public string Device = "{\"supports_volume\":true,\"volume_percent\":57}"; public int Slow = 15; public bool QueueDown; public List<int> Puts = new List<int>(); public HttpStatusCode PutStatus = HttpStatusCode.NoContent;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
         {
-            string u = m.RequestUri.AbsoluteUri; await Task.Delay(15);
+            string u = m.RequestUri.AbsoluteUri, device = Device; await Task.Delay(u.EndsWith("/me/player") ? Slow : 15);
+            if (QueueDown && u.Contains("/queue")) return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("") };
             if (m.Method == HttpMethod.Put) { Puts.Add(int.Parse(u.Substring(u.IndexOf("volume_percent=") + 15))); return new HttpResponseMessage(PutStatus) { Content = new StringContent("") }; }
             string q = ""; for (int i = 0; i < 4; i++) q += (i > 0 ? "," : "") + "{\"name\":\"Song " + (i + 1) + "\",\"uri\":\"spotify:track:" + i + "\",\"artists\":[{\"name\":\"Artist\"}]}";
-            string body = u.Contains("/contains") ? "[true]" : u.EndsWith("/me/player") ? "{\"device\":" + Device + "}" : "{\"currently_playing\":{\"name\":\"" + app.Media.Current.Title + "\",\"uri\":\"spotify:track:x\",\"artists\":[{\"name\":\"" + app.Media.Current.Artist + "\"}]},\"queue\":[" + q + "]}";
+            string body = u.Contains("/contains") ? "[true]" : u.EndsWith("/me/player") ? "{\"device\":" + device + "}" : "{\"currently_playing\":{\"name\":\"" + app.Media.Current.Title + "\",\"uri\":\"spotify:track:x\",\"artists\":[{\"name\":\"" + app.Media.Current.Artist + "\"}]},\"queue\":[" + q + "]}";
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
         }
     }
@@ -42,7 +43,7 @@ static class VolumeShots
         app.Startup += async delegate
         {
             var guard = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(50) }; guard.Tick += delegate { Console.WriteLine("FAIL timed out"); Environment.Exit(99); }; guard.Start();
-            try { await Events(); foreach (bool he in new[] { true, false }) { S.Use(he ? "he" : "en"); await Rules(he); foreach (bool light in new[] { false, true }) await Pictures(he, light); } } catch (Exception e) { Ok(false, e.ToString()); }
+            try { await Quietly(); foreach (bool he in new[] { true, false }) { S.Use(he ? "he" : "en"); await Rules(he); foreach (bool light in new[] { false, true }) await Pictures(he, light); } } catch (Exception e) { Ok(false, e.ToString()); }
             app.Shutdown();
         };
         app.Run(); Console.WriteLine(fail == 0 ? "ALL OK" : fail + " FAILED"); return fail;
@@ -54,7 +55,7 @@ static class VolumeShots
         web = new Web(); Set(app, "Spotify", new SpotifyService(new SpotifyClient(new Store { Scope = scope }, web, delegate { return DateTime.UtcNow; })) { VolumePause = 40, VolumeSettle = 0 });
         app.Spotify.Changed += (Action)Delegate.CreateDelegate(typeof(Action), app, typeof(App).GetMethod("Refresh", P));
         Set(app.Media, "Current", new NowPlaying { AppId = "Spotify.exe", AppName = "Spotify", Title = he ? "שיר עם שם ארוך למדי" : "A song with quite a long name", Artist = he ? "זמר, זמרת אחרת" : "An Artist, Another Artist", Playing = true, CanToggle = true, CanNext = true, CanPrevious = true, CanSeek = true, Duration = TimeSpan.FromMinutes(3), PositionAt = DateTime.UtcNow });
-        panel = new FlyoutWindow(app) { ShowActivated = false }; typeof(App).GetField("flyout", P).SetValue(app, panel); panel.Show(); panel.Update();
+        panel = new FlyoutWindow(app) { ShowActivated = false }; Put("mouseY", (Func<MouseEventArgs, double>)delegate { return y; }); typeof(App).GetField("flyout", P).SetValue(app, panel); panel.Show(); panel.Update();
         await app.Spotify.RefreshVolumeAsync(); await app.Spotify.RefreshAsync(); await Task.Delay(60); panel.UpdateLayout();
     }
 
@@ -118,12 +119,27 @@ static class VolumeShots
     static void Over(UIElement e) { At(); Btn(false); Raw(2 | 16); Btn(true); Ev(e, UIElement.PreviewMouseLeftButtonDownEvent, true); if (!last.Handled) Ev(e, Mouse.MouseDownEvent, true); }
     static void Move(UIElement e) { Ev(e, Mouse.PreviewMouseMoveEvent, false); }   // over the button: stays pressed
     static void Up(UIElement e) { Btn(false); Ev(e, Mouse.PreviewMouseUpEvent, true); if (!last.Handled) Ev(e, Mouse.MouseUpEvent, true); }
-    static void Shift(double up) { var d = F<VolumeDrag>("pull"); var f = typeof(VolumeDrag).GetField("from", P); f.SetValue(d, (double)f.GetValue(d) + up); }
+    static double y = 500; static void Shift(double up) { y -= up; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct LII { public int Size, Time; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+    static int Touched() { var i = new LII { Size = 8 }; GetLastInputInfo(ref i); return i.Time; }
+
+    /// <summary>WPF still looks at the real pointer to decide what is pressed: when somebody used the computer meanwhile, a failure is tried again.</summary>
+    static async Task Quietly()
+    {
+        for (int i = 1; ; i++)
+        {
+            int f = fail, t = Touched(); try { await Events(); } catch (Exception e) { Ok(false, e.ToString()); }
+            if (fail == f || i == 4 || t == Touched()) return;
+            fail = f; Console.WriteLine("(somebody used the computer during this, again)");
+        }
+    }
+
     static async Task Events()
     {
         await Open(false); var b = F<Button>("volume"); var card = F<Border>("volumeCard"); var icon = F<FrameworkElement>("volumeIcon"); int clicks = 0; b.Click += delegate { clicks++; };
         Down(b); Ok(b.IsMouseCaptured && F<VolumeDrag>("pull") != null, "mouse: the button is held"); Up(b); Ok(clicks == 1 && card.IsVisible && !b.IsPressed && !b.IsMouseCaptured, "mouse: a plain click is one click");
-        Over(b); Up(b); Ok(clicks == 2 && !card.IsVisible, "mouse: the second one closes");
+        Over(b); Up(b); Ok(clicks == 2 && !card.IsVisible, "mouse: the second one closes"); await Task.Delay(80);
         Down(b); Move(b); Shift(24); Move(b); Ok(app.Spotify.Volume == 77 && b.Content == F<TextBlock>("volumeNumber"), "mouse: 20 up after the slack is 20 percent (" + app.Spotify.Volume + ")");
         Up(b); Ok(clicks == 2 && !card.IsVisible && !b.IsPressed && !b.IsMouseCaptured && b.Content == icon, "mouse: a drag is not a click"); await Task.Delay(200);
         Down(b); Up(b); Ok(clicks == 3 && card.IsVisible, "mouse: a click after a drag works"); Over(b); Up(b); await Task.Delay(100);
@@ -132,6 +148,13 @@ static class VolumeShots
         await Open(false, "x"); b = F<Button>("volume"); clicks = 0; b.Click += delegate { clicks++; }; Down(b); Shift(24); Move(b); Up(b); Ok(clicks == 0 && app.Spotify.Notice == null && !b.IsPressed, "mouse: older connection, a drag does nothing"); Down(b); Up(b); Ok(clicks == 1 && app.Spotify.Notice != null, "mouse: older connection, a click asks");
 
         await Open(false); b = F<Button>("volume"); web.Device = "{\"supports_volume\":true,\"volume_percent\":10}"; Task look = app.Spotify.RefreshVolumeAsync(); Down(b); await look; Shift(4); Move(b); await Task.Delay(120); Ok(web.Puts.Count == 0 && app.Spotify.Volume == 10, "mouse: made quieter in Spotify meanwhile, the drag begins there and sends nothing yet"); Shift(3); Move(b); Up(b); await Task.Delay(150); Ok(web.Puts.Count == 1 && web.Puts[0] == 13, "mouse: and goes on from there (" + string.Join(",", web.Puts) + ")");
+
+        const string ten = "{\"supports_volume\":true,\"volume_percent\":10}";
+        await Open(false); b = F<Button>("volume"); web.Device = ten; web.Slow = 150; look = app.Spotify.RefreshVolumeAsync(); Down(b); Shift(8); Move(b); Shift(6); Move(b); Ok(web.Puts.Count == 0, "mouse: the drag waits for the real volume"); await look; await Task.Delay(150); Ok(app.Spotify.Volume == 20 && b.Content == F<TextBlock>("volumeNumber"), "mouse: then begins there, with the way moved so far (" + app.Spotify.Volume + ")"); Up(b); await Task.Delay(120); Ok(web.Puts.Count > 0 && web.Puts.TrueForAll(delegate(int v) { return v < 25; }), "mouse: and nothing loud was sent (" + string.Join(",", web.Puts) + ")");
+        await Open(false); b = F<Button>("volume"); web.Slow = 1500; look = app.Spotify.RefreshVolumeAsync(); Down(b); Shift(14); Move(b); await Task.Delay(550); Ok(app.Spotify.Volume == 67, "mouse: no answer, begins anyway after a moment (" + app.Spotify.Volume + ")"); Up(b);
+        await Open(false); b = F<Button>("volume"); clicks = 0; b.Click += delegate { clicks++; }; web.Slow = 300; look = app.Spotify.RefreshVolumeAsync(); Down(b); Shift(14); Move(b); Up(b); Ok(clicks == 0 && app.Spotify.Volume == 67, "mouse: a drag shorter than the wait counts, and is not a click (" + clicks + ", " + app.Spotify.Volume + ")"); await look;
+
+        await Open(false); web.Slow = 3000; web.QueueDown = true; app.Media.Current.Title = "Another"; typeof(App).GetMethod("LookNow", P).Invoke(app, null); await Task.Delay(900); var again = (System.Windows.Threading.DispatcherTimer)typeof(App).GetField("spotifyDelay", P).GetValue(app); Ok(again.IsEnabled, "a slow volume doesn't hold back asking for the queue again"); again.Stop();
 
         await Open(false); b = F<Button>("volume"); card = F<Border>("volumeCard"); var s = F<Slider>("volumeSlide"); Down(b); Up(b); await Task.Delay(60); Over(s); Ok(s.IsMouseCaptured, "mouse: the slider is held"); Move(s); Up(s); Ok(!s.IsMouseCaptured && !F<bool>("sliding") && card.IsVisible, "mouse: the slider lets go and stays"); Ev(F<Button>("toggle"), Mouse.PreviewMouseDownEvent, true); Ok(!card.IsVisible, "mouse: a press elsewhere closes it"); await Task.Delay(200);      // the slider may have sent something
         Down(b); web.Device = "null"; await app.Spotify.RefreshVolumeAsync(); await Task.Delay(50); Ok(!b.IsEnabled && !b.IsMouseCaptured && F<VolumeDrag>("pull") == null, "mouse: switched off while held, lets go (" + b.IsEnabled + " " + b.IsMouseCaptured + " " + (F<VolumeDrag>("pull") == null) + ")"); Up(b);

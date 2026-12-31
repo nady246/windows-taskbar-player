@@ -28,6 +28,8 @@ namespace TaskbarPlayer
         readonly Button add, prev, toggle, next; readonly Slider seek; readonly Grid seekRow; readonly CheckBox startup;
         readonly ScrollViewer scroll, settingsScroll;
         readonly Button volume; readonly FrameworkElement volumeIcon; readonly TextBlock volumeNumber, volumePercent; readonly Border volumeCard; readonly Slider volumeSlide; readonly Grid pages;
+        readonly Func<MouseEventArgs, double> mouseY;      // a field so that the tests can do without the real mouse
+        System.Threading.Tasks.Task pullWait; double pullY;                       // a drag waits a moment for the real volume, to begin there
         VolumeDrag pull; bool pullable, sliding; int volumeSet = -1;      // pull: the button is held down. volumeSet: the last value asked for while the mouse is down
         readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         IntPtr previous; int openedAt;
@@ -59,12 +61,12 @@ namespace TaskbarPlayer
             volume = new Button { Width = 34, Height = 34, Style = Ui.Style("Icon") }; ToolTipService.SetShowOnDisabled(volume, true);
             volumeIcon = Ui.VolumeIcon(); volume.Content = volumeIcon;
             volumeNumber = Ui.Text(12, false, false); volumeNumber.FontFamily = FontFamily;
-            volume.Click += delegate { ClickVolume(); };
+            volume.Click += delegate { ClickVolume(); }; mouseY = ScreenY;
             var spot = new Border { Child = volume };      // hears the mouse also while the button is off, so the button can come back
             spot.MouseEnter += delegate { if (pull == null) { var t = app.Spotify.RefreshVolumeAsync(); } };      // it may have been changed in Spotify itself
-            volume.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { pullable = CanPull; volumeSet = -1; pull = new VolumeDrag(ScreenY(e), app.Spotify.Volume); };
+            volume.PreviewMouseLeftButtonDown += delegate(object o, MouseButtonEventArgs e) { pullable = CanPull; volumeSet = -1; pull = new VolumeDrag(mouseY(e), app.Spotify.Volume); var look = app.Spotify.VolumeOnItsWay; pullWait = look == null ? null : System.Threading.Tasks.Task.WhenAny(look, System.Threading.Tasks.Task.Delay(400)); };
             volume.PreviewMouseMove += delegate(object o, MouseEventArgs e) { PullVolume(e); };
-            volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
+            volume.PreviewMouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e) { if (pull != null && !pull.Moved) { pullWait = null; PullTo(mouseY(e)); } if (pull != null && pull.Moved) { e.Handled = true; StopVolume(); } pull = null; };      // a drag is not a click
             volume.LostMouseCapture += delegate { StopVolume(); };
             var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight }; row.Children.Add(add); row.Children.Add(spot);      // the volume is right of the heart in both languages
             gear.HorizontalAlignment = HorizontalAlignment.Right;
@@ -308,16 +310,24 @@ namespace TaskbarPlayer
         {
             if (pull == null) return;
             if (e.LeftButton != MouseButtonState.Pressed) { StopVolume(); return; }
-            PullTo(ScreenY(e));
+            PullTo(mouseY(e));
         }
 
         void PullTo(double y)
         {
+            pullY = y; if (pullWait != null && pullable) { BeginPull(); return; }
             pull.Restart(app.Spotify.Volume);
             int before = volumeSet >= 0 ? volumeSet : app.Spotify.Volume, v = pull.Move(y);
             if (!pull.Moved || !pullable) return;
             if (volume.Content != volumeNumber) { ShowVolume(v); volume.Content = volumeNumber; }
             if (v != before) AskVolume(v);
+        }
+
+        /// <summary>The drag begins once the real volume is known, or after a moment without an answer. The way moved meanwhile counts.</summary>
+        async void BeginPull()
+        {
+            VolumeDrag mine = pull; await pullWait;
+            if (pull == mine && !mine.Moved) { pullWait = null; PullTo(pullY); }
         }
 
         void SlideVolume(MouseEventArgs e)
