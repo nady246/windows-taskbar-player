@@ -6,7 +6,7 @@ $facades = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.N
 $winmd = "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata\10.0.26100.0\Windows.winmd"
 New-Item -ItemType Directory -Force out | Out-Null
 $refs = @("$wpf\PresentationFramework.dll","$wpf\PresentationCore.dll","$wpf\WindowsBase.dll","$wpf\UIAutomationClient.dll","$wpf\UIAutomationTypes.dll",
-  "$fw\System.Xaml.dll","$fw\System.Net.Http.dll","$fw\System.Web.Extensions.dll","$fw\System.Security.dll","$fw\System.Runtime.WindowsRuntime.dll",
+  "$fw\System.Xaml.dll","$fw\System.Numerics.dll","$fw\System.Numerics.Vectors.dll","$fw\System.Net.Http.dll","$fw\System.Web.Extensions.dll","$fw\System.Security.dll","$fw\System.Runtime.WindowsRuntime.dll",
   "$facades\System.Runtime.dll","$facades\System.Runtime.InteropServices.WindowsRuntime.dll","$facades\System.Threading.Tasks.dll",$winmd) | ForEach-Object { "/r:$_" }
 $src = Get-ChildItem src -Recurse -Filter *.cs | ForEach-Object FullName
 $icon = if (Test-Path msix\app.ico) { '/win32icon:msix\app.ico' }

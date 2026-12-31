@@ -20,7 +20,7 @@ namespace TaskbarPlayer
 {
     public sealed class App : Application
     {
-        public const string Version = "1.3.0";
+        public const string Version = "1.3.1";
 
         public Settings Settings { get; private set; }
         public MediaService Media { get; private set; }
@@ -82,7 +82,7 @@ namespace TaskbarPlayer
 
             spotifyDelay.Tick += delegate { LookNow(); };
             upkeep = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            upkeep.Tick += delegate { watcher.EnsureHooks(); };                              // explorer may have restarted
+            upkeep.Tick += delegate { watcher.EnsureHooks(); AppBadge.Upkeep(); };                             // explorer may have restarted
             upkeep.Start();
             Media.Changed += MediaChanged; Media.Skipped += Spotify.Moved;
             Spotify.Changed += Refresh;

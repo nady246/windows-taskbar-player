@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -37,6 +40,9 @@ namespace TaskbarPlayer
         string track;
         Color? tint, shown, target;                  // of the cover now, on the disc, and where a flip is heading
         readonly DispatcherTimer late = new DispatcherTimer();
+        readonly DispatcherTimer landing = new DispatcherTimer(DispatcherPriority.Normal);
+        readonly Stopwatch turning = new Stopwatch(), flipped = new Stopwatch();        // what Windows shows on the graphics card can't be asked, only worked out
+        GpuDisc gpu; double turned, scale = 1; string iconKey;
         int flippedAt, flipNo, changedAt = Environment.TickCount - 60000, settle;
 
         public AppBadge()
@@ -54,10 +60,11 @@ namespace TaskbarPlayer
             SetResourceReference(Fg2BrushProperty, "Fg2");
             SetResourceReference(LineBrushProperty, "Line");
 
-            IsVisibleChanged += delegate { SyncAnimation(); };
-            Loaded += delegate { HookSystem(true); Redraw(); SyncAnimation(); };
-            Unloaded += delegate { HookSystem(false); late.Stop(); StopSpin(); };
-            late.Tick += OnLate;
+            IsVisibleChanged += delegate { if (IsVisible) Redraw(); else if (gpu != null) gpu.Visible = false; SyncAnimation(); };
+            Loaded += delegate { HookSystem(true); Attach(); Redraw(); SyncAnimation(); };
+            Unloaded += delegate { HookSystem(false); late.Stop(); StopSpin(); Release(); };
+            LayoutUpdated += delegate { if (gpu != null && IsVisible && Moved()) Redraw(); };
+            late.Tick += OnLate; landing.Tick += delegate { landing.Stop(); if (flipping) Landed(); };
             Redraw();
         }
 
@@ -91,7 +98,7 @@ namespace TaskbarPlayer
                 int now = Environment.TickCount;
                 settle = unchecked(now - changedAt) < 1500 ? 700 : 400; changedAt = now;
             }
-            if (flipping) { if (tint != null && flip.Phase < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
+            if (flipping) { if (tint != null && PhaseNow < 0.5) { target = tint; PaintFlip(); } }                  // what comes later is picked up when it lands
             else if (recolor && tint != null) Settle();
             else if (changed || !late.IsEnabled) Wait();
         }
@@ -145,27 +152,109 @@ namespace TaskbarPlayer
             late.Stop();
             if (flipping || !IsVisible || !Spins) return;
             flippedAt = Environment.TickCount; flipping = true; target = tint;
-            PaintFlip();
+            PaintFlip(); int no = ++flipNo;
+            if (OnGpu(delegate { gpu.Flip(); })) { flipped.Restart(); landing.Interval = TimeSpan.FromSeconds(GpuDisc.FlipSeconds + 0.03); landing.Start(); return; }
+            if (!flipping) return;                               // the card failed just now: the colour is there already
             flip.Angle = delegate { return spin.Angle; };
-            disc.Visibility = Visibility.Hidden; flip.Visibility = Visibility.Visible;
-            int no = ++flipNo;                                   // a flip cut short still reports its end, later
+            Layers();
+            // a flip cut short still reports its end, later: "no" tells them apart
             var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(700)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             Timeline.SetDesiredFrameRate(anim, Frames);
-            anim.Completed += delegate { if (flipping && no == flipNo) { EndFlip(); if (!Tint.Same(tint, shown)) { if (tint == null) Wait(); else Settle(); } } };
+            anim.Completed += delegate { if (flipping && no == flipNo) Landed(); };
             flip.BeginAnimation(FlipLayer.PhaseProperty, anim);
         }
 
+        void Landed() { EndFlip(); if (!Tint.Same(tint, shown)) { if (tint == null) Wait(); else Settle(); } }
+
         void EndFlip()
         {
-            flipping = false; shown = target; Redraw();
-            flip.BeginAnimation(FlipLayer.PhaseProperty, null);
-            flip.Visibility = Visibility.Collapsed; disc.Visibility = Visibility.Visible;
+            flipping = false; shown = target; landing.Stop();
+            OnGpu(delegate { gpu.Land(); }); Redraw();
+            flip.BeginAnimation(FlipLayer.PhaseProperty, null); Layers();
         }
+
+        // ---- on the graphics card ----
+
+        /// <summary>Off: WPF draws the disc, as it does by itself where there is no graphics card.</summary>
+        public static bool UseGpu = true;
+        static readonly List<AppBadge> onGpu = new List<AppBadge>();
+        public bool OnCard { get { return gpu != null; } }
+
+        /// <summary>Degrees the disc has turned, and how far a turn over has come (0 to 1).</summary>
+        public double AngleNow { get { return gpu == null ? spin.Angle : Norm(turned + turning.Elapsed.TotalSeconds * 360 / GpuDisc.TurnSeconds); } }
+        public double PhaseNow { get { return gpu == null ? flip.Phase : !flipping ? 0 : (1 - Math.Cos(Math.PI * Math.Min(1, flipped.Elapsed.TotalSeconds / GpuDisc.FlipSeconds))) / 2; } }
+
+        void Attach()
+        {
+            if (gpu != null || !UseGpu || !IsLoaded) return;
+            var window = PresentationSource.FromVisual(this) as HwndSource;
+            if (window == null || !Gpu.Start()) return;
+            try { gpu = new GpuDisc(window.Handle); }
+            catch (Exception e) { Log.Write("gpu disc", e); return; }
+            StopWpfSpin(); turned = Norm(spin.Angle); turning.Reset(); iconKey = null; onGpu.Add(this); Layers();
+        }
+
+        /// <summary>Lets go of the window. Call before it is destroyed.</summary>
+        public void Release()
+        {
+            if (gpu == null) return;
+            if (flipping) { flipping = false; shown = target; landing.Stop(); }
+            spin.Angle = AngleNow; gpu.Dispose(); gpu = null; animating = false; turning.Reset(); onGpu.Remove(this); Layers();
+        }
+
+        /// <summary>From time to time: after a driver update the discs start again on the card.</summary>
+        public static void Upkeep()
+        {
+            if (!Gpu.Lost()) return;
+            foreach (AppBadge b in onGpu.ToArray()) { b.Release(); b.Attach(); b.Redraw(); b.SyncAnimation(); }
+        }
+
+        /// <summary>False when WPF has to draw, also when the card failed just now.</summary>
+        bool OnGpu(Action act)
+        {
+            if (gpu == null) return false;
+            try { act(); return true; }
+            catch (Exception e) { Log.Write("gpu disc", e); Release(); Redraw(); SyncAnimation(); return false; }
+        }
+
+        /// <summary>Who draws: the card draws everything, or WPF the disc (or the one turning over) and the icon.</summary>
+        void Layers()
+        {
+            disc.Visibility = gpu != null || flipping ? Visibility.Hidden : Visibility.Visible; flip.Visibility = gpu == null && flipping ? Visibility.Visible : Visibility.Collapsed;
+            iconLayer.Visibility = gpu != null ? Visibility.Hidden : Visibility.Visible;
+        }
+
+        protected override void OnDpiChanged(DpiScale before, DpiScale now) { base.OnDpiChanged(before, now); if (gpu != null) Redraw(); }
+
+        Point placed; double placedSize;
+        /// <summary>Tells the card where the disc is, in pixels of the screen. Asks Windows, since in a Hebrew window everything is mirrored.</summary>
+        bool Moved()
+        {
+            var window = PresentationSource.FromVisual(this) as HwndSource; RectI at;
+            if (window == null || !Native.GetWindowRect(window.Handle, out at)) return false;
+            Point a = PointToScreen(new Point(0, 0)), b = PointToScreen(new Point(outer, outer));
+            var p = new Point(Math.Min(a.X, b.X) - at.Left, Math.Min(a.Y, b.Y) - at.Top); double size = Math.Abs(b.X - a.X);
+            if (p == placed && size == placedSize || size < 1) return false;
+            placed = p; placedSize = size; return true;
+        }
+
+        void Card(bool hc)
+        {
+            Moved(); if (placedSize < 1) return;
+            if (scale != placedSize / outer) { scale = placedSize / outer; iconKey = null; }
+            gpu.Place(placed.X, placed.Y, placedSize);
+            Paint p = PaintOf(shown); gpu.Rest(KeyOf(p, hc), scale, delegate(DrawingContext dc) { dc.DrawDrawing(BuildDisc(outer, inner, hc, p)); });
+            if (flipping) PaintFlip();
+        }
+
+        string KeyOf(Paint p, bool hc) { return p.Ring + "|" + p.Arc + "|" + hc + "|" + outer + "|" + inner + "|" + scale; }
 
         public static int Frames = 60;             // a second; the angle follows the clock, so a late frame never slows the disc
 
         void StartSpin()
         {
+            if (animating) return;
+            if (OnGpu(delegate { gpu.Spin(true); })) { turning.Start(); animating = true; return; }
             if (animating) return;
             double from = Norm(spin.Angle);
             var anim = new DoubleAnimation(from, from + 360.0, TimeSpan.FromSeconds(6)) { RepeatBehavior = RepeatBehavior.Forever };
@@ -177,6 +266,12 @@ namespace TaskbarPlayer
         void StopSpin()
         {
             if (!animating) return;
+            if (gpu != null) { turned = AngleNow; turning.Reset(); animating = false; OnGpu(delegate { gpu.Spin(false); }); return; }
+            StopWpfSpin();
+        }
+
+        void StopWpfSpin()
+        {
             double angle = Norm(spin.Angle);
             spin.BeginAnimation(RotateTransform.AngleProperty, null);       // detach clock so paused/hidden uses zero CPU
             spin.Angle = angle;
@@ -219,7 +314,12 @@ namespace TaskbarPlayer
             g.Freeze(); return g;
         }
 
-        void PaintFlip() { flip.Update(outer, inner, PaintOf(shown), PaintOf(target)); }
+        void PaintFlip()
+        {
+            Paint p = PaintOf(target); bool hc = SystemParameters.HighContrast;
+            if (gpu == null) flip.Update(outer, inner, PaintOf(shown), p);
+            else if (flipping) OnGpu(delegate { gpu.Next(KeyOf(p, hc), scale, delegate(DrawingContext dc) { dc.DrawDrawing(BuildDisc(outer, inner, hc, p)); }); });
+        }
 
         void Redraw()
         {
@@ -227,15 +327,24 @@ namespace TaskbarPlayer
             bool hc = SystemParameters.HighContrast;
             bool light = !hc && (bg.R + bg.G + bg.B) > 384;
 
-            disc.Drawing = BuildDisc(outer, inner, hc, PaintOf(shown));
-            disc.InvalidateVisual();
-
-            PaintFlip();
-
             Brush iconBrush;
             if (spotify) iconBrush = hc ? SystemColors.WindowTextBrush : (light ? Brushes.Black : Brushes.White);
             else iconBrush = (GetValue(Fg2BrushProperty) as Brush) ?? Brushes.Gray;
 
+            if (gpu != null)
+            {
+                if (!IsVisible) return;                          // drawn when it is shown
+                OnGpu(delegate
+                {
+                    Card(hc); if (placedSize < 1) return;
+                    string key = spotify + "|" + (icon == null ? 0 : icon.GetHashCode()) + "|" + iconBrush + "|" + iconSize + "|" + outer;
+                    if (key != iconKey) { iconLayer.Update(outer, iconSize, spotify, icon, iconBrush); gpu.Icon(scale, iconLayer.Draw); iconKey = key; }
+                    gpu.Visible = true;
+                }); return;                                      // if it failed, WPF has drawn meanwhile
+            }
+            disc.Drawing = BuildDisc(outer, inner, hc, PaintOf(shown));
+            disc.InvalidateVisual();
+            PaintFlip();
             iconLayer.Update(outer, iconSize, spotify, icon, iconBrush);
         }
 
@@ -395,7 +504,9 @@ namespace TaskbarPlayer
                 InvalidateVisual();
             }
 
-            protected override void OnRender(DrawingContext dc)
+            protected override void OnRender(DrawingContext dc) { Draw(dc); }
+
+            public void Draw(DrawingContext dc)
             {
                 double c = outer * 0.5;
                 if (spotify)

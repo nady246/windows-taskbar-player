@@ -74,7 +74,7 @@ namespace TaskbarPlayer
             long ex = Native.GetWindowLongPtr(Handle, Native.GWL_EXSTYLE).ToInt64();
             Native.SetWindowLongPtr(Handle, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW));
             HwndSource.FromHwnd(Handle).AddHook(Hook);
-            players.Add(Handle); IntPtr mine = Handle; Closed += delegate { players.Remove(mine); };
+            players.Add(Handle); IntPtr mine = Handle; Closed += delegate { players.Remove(mine); }; Closing += delegate { badge.Release(); };
             if (guard == IntPtr.Zero) guard = Native.SetWindowsHookEx(Native.WH_CBT, Guard, IntPtr.Zero, Native.GetCurrentThreadId());
         }
 
