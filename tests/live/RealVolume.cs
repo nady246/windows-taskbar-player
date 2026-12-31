@@ -29,7 +29,7 @@ static class RealVolume
         SetProcessDpiAwarenessContext(new IntPtr(-4)); dir = a[0]; end = DateTime.Today + TimeSpan.Parse(a[1]); P home; GetCursorPos(out home); mine = home;
         try
         {
-            pid = (uint)Process.GetProcessesByName("TaskbarPlayer").First().Id; var bars = Windows(); Console.WriteLine("bars: " + bars.Count); int no = 0;
+            pid = (uint)Process.GetProcessesByName("TaskbarPlayer").First().Id; foreach (IntPtr h in Windows()) if (Vol(h) != null) { SendEsc(h); SendEsc(h); } var bars = Windows().Where(delegate(IntPtr h) { R q; GetWindowRect(h, out q); return (q.B - q.T) * 96.0 / GetDpiForWindow(h) < 70; }).ToList(); Console.WriteLine("bars: " + bars.Count); int no = 0;
             foreach (IntPtr bar in bars)
             {
                 no++; R b; GetWindowRect(bar, out b); double k = GetDpiForWindow(bar) / 96.0; string id = "screen " + no + " (" + (k * 100) + "%): "; IntPtr panel = IntPtr.Zero;
@@ -37,7 +37,7 @@ static class RealVolume
                 foreach (double at in new[] { 0.5, 0.35, 0.2 }) { Check(); Go(b.L + (int)((b.Rt - b.L) * at), (b.T + b.B) / 2); Btn(true); Btn(false); for (int i = 0; i < 15 && panel == IntPtr.Zero; i++) { Thread.Sleep(100); panel = Windows().FirstOrDefault(delegate(IntPtr h) { return !bars.Contains(h) && Vol(h) != null; }); } if (panel != IntPtr.Zero) break; }
                 Ok(panel != IntPtr.Zero, id + "a click opens the panel"); if (panel == IntPtr.Zero) continue;
                 Thread.Sleep(500); var r = Vol(panel).Current.BoundingRectangle; int x = (int)(r.Left + r.Width / 2), y = (int)(r.Top + r.Height / 2); Go(x, y); Thread.Sleep(1500); Shot("real-" + no + ".png", panel);
-                int was = Value(panel); Console.WriteLine(id + "button says: " + Vol(panel).Current.Name + (Vol(panel).Current.IsEnabled ? "" : " (disabled)")); Ok(was >= 0, id + "Spotify's volume is known"); if (was < 0) continue;
+                int was = Value(panel); Console.WriteLine(id + "button says: " + Vol(panel).Current.Name + (Vol(panel).Current.IsEnabled ? "" : " (disabled)")); Ok(was >= 0, id + "Spotify's volume is known"); if (was < 0) { SendEsc(panel); continue; }
                 int dir1 = was <= 70 ? 1 : -1, one = Sliders(panel);
                 Drag(x, y, dir1 * 24, k); Thread.Sleep(300); int up = Value(panel); Ok(Math.Abs(up - was - dir1 * 20) <= 1, id + "a drag of 24 changes it by 20: " + was + " to " + up); Ok(Sliders(panel) == one, id + "and doesn't open the slider");
                 Go(x, y); Thread.Sleep(3000); int held2 = Value(panel); Go(x, y + (int)(60 * k)); Go(x, y); Thread.Sleep(1200); Ok(Value(panel) == up && held2 == up, id + "Spotify itself answers the same afterwards: " + Value(panel));
