@@ -49,9 +49,9 @@ static class BadgeShots
 
     static TaskbarState At(BarMode m, int x, int y, int w, int h) { return new TaskbarState { Primary = true, Scale = K, Placement = new Placement { Mode = m, Rect = new RectI(x, y, x + (int)Math.Round(w * K), y + (int)Math.Round(h * K)) } }; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForSystem(); static readonly double K = GetDpiForSystem() / 96.0;          // the scale of this screen, or the pictures come out cut
-    static double Angle(BarWindow b) { return ((RotateTransform)Get(Get(b, "badge"), "spin")).Angle; }
+    static AppBadge Badge(BarWindow b) { return (AppBadge)Get(b, "badge"); } static double Angle(BarWindow b) { return Badge(b).AngleNow; }
     static DependencyObject Flip(BarWindow b) { return (DependencyObject)Get(Get(b, "badge"), "flip"); }
-    static double Phase(BarWindow b) { var f = Flip(b); return (double)f.GetValue((DependencyProperty)f.GetType().GetField("PhaseProperty").GetValue(null)); }
+    static double Phase(BarWindow b) { return Badge(b).PhaseNow; }
     static int Turns(BarWindow b) { return (int)Get(Get(b, "badge"), "flipNo"); }
     static async Task Strip(string other)          // the disc turning over, frame by frame
     {
@@ -71,6 +71,7 @@ static class BadgeShots
 
     static async Task Run()
     {
+        AppBadge.UseGpu = false;          // the pictures are of what WPF draws; run-disc-bench.ps1 takes them from the screen
         foreach (string lang in new[] { "he", "en" }) foreach (bool light in new[] { false, true })
         {
             S.Use(lang); Theme(light); var shots = new List<BitmapSource>();
@@ -95,9 +96,10 @@ static class BadgeShots
         var spin = typeof(App).Assembly.GetType("TaskbarPlayer.AppBadge").GetField("Spin");
         spin.SetValue(null, false); Set(app.Media, "Current", Song(other, true)); var still = new BarWindow(app); still.Apply(At(BarMode.Full, 40, 40, 295, 48), true); ((UIElement)still.Content).IsHitTestVisible = false; await Task.Delay(300); double s0 = Angle(still); await Task.Delay(300); Ok(s0 == Angle(still), "turned off in settings: stands still"); still.Close();
         spin.SetValue(null, true);     // whatever Windows says
-        foreach (string id in new[] { "Spotify.exe", other })
+        foreach (bool card in new[] { true, false }) foreach (string app1 in new[] { "Spotify.exe", other })
         {
-            Set(app.Media, "Current", Song(id, true)); var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40, 295, 48), true); ((UIElement)b.Content).IsHitTestVisible = false; await Task.Delay(500);
+            AppBadge.UseGpu = card; string id = app1;
+            Set(app.Media, "Current", Song(id, true)); var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40, 295, 48), true); ((UIElement)b.Content).IsHitTestVisible = false; await Task.Delay(500); Console.WriteLine("-- " + id + (Badge(b).OnCard ? " on the graphics card" : " drawn by WPF")); Ok(Badge(b).OnCard == card, id + ": drawn where it should be");
             double a0 = Angle(b); await Task.Delay(1000); double a1 = Angle(b), turn = (a1 - a0 + 360) % 360; Ok(turn > 45 && turn < 80, id + ": turns, " + turn.ToString("0") + " degrees in a second");
             app.Media.Current.Playing = false; b.Update(); double p0 = Angle(b); await Task.Delay(500); Ok(p0 == Angle(b) && ((p0 - a1 + 360) % 360) < 15, id + ": stands still when paused, where it was");
             app.Media.Current.Playing = true; b.Update(); double r0 = Angle(b); await Task.Delay(300); double r1 = Angle(b); Ok(((r0 - p0 + 360) % 360) < 5 && ((r1 - r0 + 360) % 360) > 5, id + ": goes on from there");
@@ -126,7 +128,7 @@ static class BadgeShots
             spin.SetValue(null, false); app.Media.Current.Title += " 3"; b.Update(); await Task.Delay(800); Ok(Phase(b) == 0, id + ": no turning over when turned off in settings"); spin.SetValue(null, true); app.Media.Current.Playing = true; b.Update();
             b.Hide(); double h0 = Angle(b); await Task.Delay(300); Ok(h0 == Angle(b), id + ": stands still while hidden"); b.Close();
         }
-        var bars = new List<BarWindow>(); Set(app.Media, "Current", Song("Spotify.exe", true));
+        AppBadge.UseGpu = true; var bars = new List<BarWindow>(); Set(app.Media, "Current", Song("Spotify.exe", true));
         for (int i = 0; i < 2; i++) { var b = new BarWindow(app); b.Apply(At(BarMode.Full, 40, 40 + i * 60, 295, 48), true); ((UIElement)b.Content).IsHitTestVisible = false; bars.Add(b); }
         await Task.Delay(1500); var runs = new List<double>(); for (int i = 0; i < 5; i++) runs.Add(await Cpu(8)); Console.WriteLine("samples: " + string.Join(", ", runs.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); runs.Sort(); double on = runs[1];          // the second lowest: other programs only add. Limits are for two players at 175%, three times the pixels of 100%
             app.Media.Current.Playing = false; foreach (var b in bars) b.Update(); await Task.Delay(800); var rest = new List<double>(); for (int i = 0; i < 5; i++) rest.Add(await Cpu(4)); Console.WriteLine("paused samples: " + string.Join(", ", rest.ConvertAll(delegate(double d) { return d.ToString("0.0"); }))); rest.Sort(); double off = rest[1];
