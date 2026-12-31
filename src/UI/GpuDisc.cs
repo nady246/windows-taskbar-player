@@ -266,7 +266,7 @@ namespace TaskbarPlayer
         public bool Visible { get { return root.IsVisible; } set { if (root.IsVisible != value) root.IsVisible = value; } }
 
         // An animation of Windows' own makes it work on every picture of the screen, 180 times a second on a fast one, also where nothing has moved.
-        // So the plain spin, which is slow, is moved from here in small steps, and only a turn over is left to Windows.
+        // So the plain spin, which is slow, is moved from here in small steps, and only a turn over is left to Windows. At a higher priority than Background they held up every other timer here, by up to a second.
         static readonly List<GpuDisc> spins = new List<GpuDisc>(); static DispatcherTimer steps; public static Action Failed;
         readonly Stopwatch clock = new Stopwatch(); double angle; bool turningOver;
         float Angle { get { return (float)((angle + clock.Elapsed.TotalSeconds * 360 / TurnSeconds) % 360); } }
@@ -278,7 +278,7 @@ namespace TaskbarPlayer
             if (on)
             {
                 clock.Restart(); spins.Add(this);
-                if (steps == null) { steps = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000 / Steps - 1) }; steps.Tick += delegate { Step(); }; }
+                if (steps == null) { steps = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1000 / Steps - 1) }; steps.Tick += delegate { Step(); }; }
                 steps.Start(); if (turningOver) Glide(); return;
             }
             angle = Angle; clock.Reset(); Still(); if (turningOver) state.StopAnimation("Angle");
