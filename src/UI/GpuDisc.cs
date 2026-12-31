@@ -1,4 +1,4 @@
-using System;
+using System; using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -180,6 +180,7 @@ namespace TaskbarPlayer
     public sealed class GpuDisc : IDisposable
     {
         public const double FlipSeconds = 0.7, TurnSeconds = 6;
+        public static int Steps = 90;                         // of the spin, in a second
         const float Eye = 2.5f, Soft = 0.35f;                // as FlipLayer has them
 
         sealed class Ring { public CompositionDrawingSurface Surface; public CompositionSurfaceBrush Brush; public object Key; }
@@ -199,29 +200,31 @@ namespace TaskbarPlayer
                 root.Children.InsertAtTop(plate); root.Children.InsertAtTop(icon); plate.Children.InsertAtTop(now); plate.Children.InsertAtTop(next);
                 front.Brush = c.CreateSurfaceBrush(); back.Brush = c.CreateSurfaceBrush(); front.Brush.Stretch = back.Brush.Stretch = CompositionStretch.Fill;
                 iconBrush = c.CreateSurfaceBrush(); iconBrush.Stretch = CompositionStretch.None; icon.Brush = iconBrush;
-                state = c.CreatePropertySet(); state.InsertScalar("Angle", 0); state.InsertScalar("Phase", 0);
+                state = c.CreatePropertySet(); state.InsertScalar("Angle", 0); state.InsertScalar("Phase", 0); state.InsertScalar("Reach", 1);
 
                 // the same view of a turning disc as FlipLayer.Seen: the left edge comes forward; past the middle the back is seen, with the light as it will rest
                 const string turn = "s.Phase * 3.14159265", small = "(1 - 0.085 * Sin(" + turn + "))", wide = "Abs(Cos(" + turn + ")) * " + small;
-                Bind(plate, "TransformMatrix", "Matrix4x4(" + wide + ", 0, 0, (s.Phase < 0.5 ? 1 : -1) * Sin(" + turn + ") / s.Reach, 0, " + small + ", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)", 1);
-                Bind(now, "RotationAngleInDegrees", "s.Angle", 1); Bind(next, "RotationAngleInDegrees", "s.Angle", 1);
+                Bind(plate, "TransformMatrix", "Matrix4x4(" + wide + ", 0, 0, (s.Phase < 0.5 ? 1 : -1) * Sin(" + turn + ") / s.Reach, 0, " + small + ", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)", false);
+                Bind(now, "RotationAngleInDegrees", "s.Angle", true); Bind(next, "RotationAngleInDegrees", "s.Angle", false);
 
                 // the new colour comes in from left to right as seen on the screen, so its edge is turned back by the disc's own angle
                 var edge = c.CreateLinearGradientBrush();
                 edge.ColorStops.Add(c.CreateColorGradientStop(0, global::Windows.UI.Color.FromArgb(255, 255, 255, 255))); edge.ColorStops.Add(c.CreateColorGradientStop(1, global::Windows.UI.Color.FromArgb(0, 255, 255, 255)));
                 const string p = "(-0.35 + 1.7 * s.Phase", from = "(" + p + " - 0.35) - 0.5) / Max(" + wide + ", 0.02)", to = "(" + p + " + 0.35) - 0.5) / Max(" + wide + ", 0.02)", a = "ToRadians(s.Angle)";
-                Bind(edge, "StartPoint", "Vector2(0.5 + " + from + " * Cos(" + a + "), 0.5 - " + from + " * Sin(" + a + "))", 1);
-                Bind(edge, "EndPoint", "Vector2(0.5 + " + to + " * Cos(" + a + "), 0.5 - " + to + " * Sin(" + a + "))", 1);
+                Bind(edge, "StartPoint", "Vector2(0.5 + " + from + " * Cos(" + a + "), 0.5 - " + from + " * Sin(" + a + "))", false);
+                Bind(edge, "EndPoint", "Vector2(0.5 + " + to + " * Cos(" + a + "), 0.5 - " + to + " * Sin(" + a + "))", false);
                 melt = c.CreateMaskBrush(); melt.Mask = edge; melt.Source = back.Brush; next.Brush = melt; now.Brush = front.Brush;
                 target.Root = root;
             }
             catch (Exception) { Dispose(); throw; }
         }
 
-        void Bind(CompositionObject o, string property, string expression, float reach)
+        /// <summary>Everything that only a turn over needs is worked out by Windows only while there is one: at rest it would cost on every picture of the screen.</summary>
+        readonly List<Action<bool>> bound = new List<Action<bool>>();
+        void Bind(CompositionObject o, string property, string expression, bool always)
         {
-            float r; if (state.TryGetScalar("Reach", out r) != CompositionGetValueStatus.Succeeded) state.InsertScalar("Reach", reach);
-            var e = Gpu.Compositor.CreateExpressionAnimation(expression); e.SetReferenceParameter("s", state); o.StartAnimation(property, e);
+            var e = Gpu.Compositor.CreateExpressionAnimation(expression); e.SetReferenceParameter("s", state);
+            if (always) o.StartAnimation(property, e); else bound.Add(delegate(bool on) { if (on) o.StartAnimation(property, e); else o.StopAnimation(property); });
         }
 
         /// <summary>Where the disc is in the window and how big, in pixels of the screen.</summary>
@@ -267,7 +270,7 @@ namespace TaskbarPlayer
             spinning = on;
             if (!on) { state.StopAnimation("Angle"); return; }        // stays where it is
             var a = Gpu.Compositor.CreateScalarKeyFrameAnimation();
-            a.InsertExpressionKeyFrame(0, "this.StartingValue"); a.InsertExpressionKeyFrame(1, "this.StartingValue + 360", Gpu.Compositor.CreateLinearEasingFunction());
+            a.InsertExpressionKeyFrame(0, "this.StartingValue"); a.InsertExpressionKeyFrame(1, "this.StartingValue + 360", Gpu.Compositor.CreateStepEasingFunction((int)(TurnSeconds * Steps)));      // a step is a fifth of a pixel: not seen, and a fast screen is not redrawn for less
             a.Duration = TimeSpan.FromSeconds(TurnSeconds); a.IterationBehavior = AnimationIterationBehavior.Forever; state.StartAnimation("Angle", a);
         }
 
@@ -275,14 +278,14 @@ namespace TaskbarPlayer
 
         public void Flip()
         {
-            Compositor c = Gpu.Compositor; next.IsVisible = true;
+            Compositor c = Gpu.Compositor; state.InsertScalar("Phase", 0); foreach (var b in bound) b(true); next.IsVisible = true;
             var a = c.CreateScalarKeyFrameAnimation(); a.InsertKeyFrame(0, 0);
             a.InsertKeyFrame(1, 1, c.CreateCubicBezierEasingFunction(new Vector2(0.3642f, 0), new Vector2(0.6358f, 1)));      // a sine, slow at both ends
             a.Duration = TimeSpan.FromSeconds(FlipSeconds); state.StartAnimation("Phase", a);
         }
 
         /// <summary>Before Rest, in the same breath: what is on the screen doesn't change.</summary>
-        public void Land() { next.IsVisible = false; state.StopAnimation("Phase"); state.InsertScalar("Phase", 0); }
+        public void Land() { next.IsVisible = false; state.StopAnimation("Phase"); state.InsertScalar("Phase", 0); foreach (var b in bound) b(false); plate.TransformMatrix = Matrix4x4.Identity; }
 
         public void Dispose()
         {

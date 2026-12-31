@@ -1,5 +1,5 @@
 // What the disc really costs and how smooth it really is, for any version of the program and on every screen. Shows one player near the top of each screen in turn, about a minute in all.
-// Smoothness is read from the screen itself, so both ways of drawing are measured with the same yardstick. Usage: DiscBench.exe <dir for pictures> <name> [wpf]
+// Smoothness is read from the screen itself, so both ways of drawing are measured with the same yardstick. Usage: DiscBench.exe <dir for pictures> <name> [wpf, or steps of the spin in a second]
 using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Linq; using System.Reflection; using System.Runtime.InteropServices; using System.Threading; using System.Threading.Tasks; using System.Windows; using System.Windows.Media; using System.Windows.Media.Imaging; using TaskbarPlayer;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 static class DiscBench
@@ -27,7 +27,8 @@ static class DiscBench
         dir = a[0]; name = a[1]; Directory.CreateDirectory(dir); app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; int code = 0;
         typeof(App).Assembly.GetType("TaskbarPlayer.Ui").GetMethod("LoadStyles").Invoke(null, new object[] { app });
         Set(app, "Settings", new Settings { SpotifyLater = true }); Set(app, "Media", new MediaService(app.Dispatcher)); Set(app, "Spotify", new SpotifyService());
-        typeof(AppBadge).GetField("Spin").SetValue(null, true); var use = typeof(AppBadge).GetField("UseGpu"); if (use != null) use.SetValue(null, a.Length < 3);
+        typeof(AppBadge).GetField("Spin").SetValue(null, true); var use = typeof(AppBadge).GetField("UseGpu"); if (use != null) use.SetValue(null, a.Length < 3 || a[2] != "wpf");
+        int steps; var st = typeof(App).Assembly.GetType("TaskbarPlayer.GpuDisc"); if (a.Length > 2 && int.TryParse(a[2], out steps)) st.GetField("Steps").SetValue(null, steps);
         app.Startup += async delegate { try { await Run(); } catch (Exception e) { Console.WriteLine("FAIL " + e); code = 1; } app.Shutdown(); };
         app.Run(); return code;
     }
@@ -108,7 +109,7 @@ static class DiscBench
             Say("song change, 1 a sec", await Measure(8000, async delegate { for (int i = 0; i < 8; i++) { var w = Stopwatch.StartNew(); await Change(b); await Task.Delay(Math.Max(1, 1000 - (int)w.ElapsedMilliseconds)); } }));
             await Task.Delay(1500); var area = new R { L = x, T = y, Rt = x + (int)(90 * k), B = y + (int)(48 * k) }; int aw = area.Rt - area.L, ah = area.B - area.T;
             var look = await Task.Run(delegate { return Watch(area, 2000); }); Frames("spin on the screen", look, 200, 2000); Save("disc-" + name + "-" + n + "-spin.png", look, aw, ah, 200, 2000, 5);
-            for (int i = 0; i < 3; i++) { var t = Task.Run(delegate { return Watch(area, 1300); }); await Task.Delay(200); await Change(b); look = await t; Frames("song change on the screen", look, 300, 850); await Task.Delay(700); }
+            for (int i = 0; i < 3; i++) { var t = Task.Run(delegate { return Watch(area, 1300); }); await Task.Delay(200); await Change(b); look = await t; Frames("turn over on the screen", look, 750, 1250); await Task.Delay(700); }
             Save("disc-" + name + "-" + n + "-turn.png", look, aw, ah, 200, 1100, 15);
             app.Media.Current.Playing = false; b.Update(); await Task.Delay(500); Say("paused", await Measure(4000, null)); b.Close(); await Task.Delay(300);
         }
