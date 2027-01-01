@@ -2,3 +2,4 @@ out/
 msix/layout/
 *.msix
 test-install/
+brag-output*/
