@@ -8,7 +8,6 @@
 
 - **Install:** [TASKBAR PLAYER by Nadav on the Microsoft Store](https://apps.microsoft.com/detail/9NCPX7PPBJ3N) (free, available in Israel)
 - **Privacy:** [privacy policy](https://docs.google.com/document/d/1mihb3EFldJvjne3ZcCslE414tyDAt5aqU_ivor05XAo/view)
-- **Contact:** through GitHub
 
 ## What it does
 

@@ -9,7 +9,7 @@ The source code in this repository is under the [Personal Noncommercial License 
 - **For an organization's benefit:** not covered either, even with no money involved. This includes companies, nonprofits, schools, universities and public bodies. It needs a written agreement too.
 - **No agreement, no permission:** writing to ask does not grant a license.
 
-To ask about an agreement: through GitHub
+To ask about an agreement: contact the repository owner on GitHub.
 
 This page is a summary, not a license, and it changes nothing in [LICENSE.md](LICENSE.md).
 
@@ -22,7 +22,7 @@ This page is a summary, not a license, and it changes nothing in [LICENSE.md](LI
 - **שימוש לתועלת ארגון:** גם הוא לא כלול, אפילו אם לא מעורב בו כסף. זה נכון לחברות, לעמותות, לבתי ספר, לאוניברסיטאות ולגופים ציבוריים. גם כאן צריך הסכם בכתב.
 - **בלי הסכם אין אישור:** עצם הפנייה לא נותנת רישיון.
 
-לפניות בנושא הסכם: through GitHub
+לפניות בנושא הסכם: דרך הפרופיל של בעל המאגר בגיטהב.
 
 העמוד הזה הוא סיכום ולא רישיון, והוא לא משנה דבר בקובץ [LICENSE.md](LICENSE.md). הנוסח המחייב הוא הנוסח באנגלית שם.
 
