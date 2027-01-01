@@ -17,6 +17,8 @@ namespace TaskbarPlayer.Tests
         /// <summary>The angle Windows was really given for the disc.</summary>
         static double Shown(AppBadge b) { object g = Field(b, "gpu"); if (g == null) return double.NaN; float v; ((global::Windows.UI.Composition.CompositionPropertySet)Field(g, "state")).TryGetScalar("Angle", out v); return v; }
         static bool Near(double a, double b) { double d = Math.Abs(a - b) % 360; return Math.Min(d, 360 - d) < 6; }
+        /// <summary>A step may come a little late just after a window opened, so it gets half a second. A disc that is frozen or off by an angle never agrees.</summary>
+        static bool Agrees(AppBadge b) { for (int i = 0; i < 10; i++) { if (Near(Shown(b), b.AngleNow)) return true; Pump(50); } return false; }
         static bool Ticking() { var t = (DispatcherTimer)typeof(GpuDisc).GetField("steps", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null); return t != null && t.IsEnabled; }
         /// <summary>Real cards in this computer, told by Windows and not by the program. A card that was taken out may still be counted.</summary>
         static int Cards() { int n = 0; using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")) foreach (string s in k.GetSubKeyNames()) try { using (var c = k.OpenSubKey(s)) if (((c.GetValue("MatchingDeviceId") as string) ?? "").StartsWith("pci", StringComparison.OrdinalIgnoreCase)) n++; } catch (System.Security.SecurityException) { } return n; }
@@ -32,7 +34,7 @@ namespace TaskbarPlayer.Tests
                 using (HwndSource w = Window(true)) using (HwndSource w2 = Window(false))
                 {
                     w.RootVisual = b; w2.RootVisual = b2; b.Set(null, true, true, "one", Colors.Red); b2.Set(null, true, true, "one", Colors.Red); Pump(150);
-                    Action<string, bool> turns = delegate(string what, bool on) { double a = b.AngleNow, a2 = b2.AngleNow, s1 = Shown(b), s2 = Shown(b2); Pump(200); if (on) T.Ok(Shown(b) != s1 && Shown(b2) != s2, what + ": both turn on the card itself"); if (on) T.Ok(Near(Shown(b), b.AngleNow) && Near(Shown(b2), b2.AngleNow), what + ": the card shows the angle the program thinks (" + Shown(b) + ", " + b.AngleNow + ")"); T.Ok(b.AngleNow != a && b2.AngleNow != a2, what + ": both turn"); T.Ok(b.OnCard == on && b2.OnCard == on, what + (on ? ": on the card" : ": drawn by WPF")); };
+                    Action<string, bool> turns = delegate(string what, bool on) { double a = b.AngleNow, a2 = b2.AngleNow, s1 = Shown(b), s2 = Shown(b2); Pump(200); if (on) T.Ok(Shown(b) != s1 && Shown(b2) != s2, what + ": both turn on the card itself"); if (on) T.Ok(Agrees(b) && Agrees(b2), what + ": the card shows the angle the program thinks (" + Shown(b) + ", " + b.AngleNow + ")"); T.Ok(b.AngleNow != a && b2.AngleNow != a2, what + ": both turn"); T.Ok(b.OnCard == on && b2.OnCard == on, what + (on ? ": on the card" : ": drawn by WPF")); };
                     turns("start", true);
                     Gpu.PretendLost = true; AppBadge.Upkeep(); turns("the card was reset", true);
                     Pump(1500); b.Set(null, true, true, "two", Colors.Blue); for (int i = 0; i < 100 && b.PhaseNow < 0.2; i++) Pump(10);
