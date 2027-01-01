@@ -2,7 +2,7 @@
 
 **A small now-playing bar beside the Start button on the Windows 11 taskbar.**
 
-[![Play the 15-second demo of TASKBAR PLAYER](docs/demo-poster.jpg)](../../releases/download/demo-video/taskbar-player-demo-1.3.1.mp4)
+![A 15-second demo of TASKBAR PLAYER](docs/demo.webp)
 
 *A 15-second demo. The player is a real recording of version 1.3.1, and the background is drawn. | סרטון הדגמה של 15 שניות. הנגן צולם מגרסה 1.3.1 האמיתית, והרקע מצויר.*
 
