@@ -4,7 +4,9 @@
 
 ![A 15-second demo of TASKBAR PLAYER](docs/demo.webp)
 
-*A 15-second demo. The player is a real recording of version 1.3.1, and the background is drawn. | סרטון הדגמה של 15 שניות. הנגן צולם מגרסה 1.3.1 האמיתית, והרקע מצויר.*
+*A 15-second demo. The player is a real recording of version 1.3.1, and the background is drawn.*
+
+<p dir="rtl"><em>סרטון הדגמה של 15 שניות. הנגן צולם מגרסה 1.3.1 האמיתית, והרקע מצויר.</em></p>
 
 ## Links
 
@@ -88,7 +90,7 @@ TASKBAR PLAYER is an unofficial app. It is not made, endorsed or sponsored by Sp
 
 ### פירוט טכני
 
-- **האפליקציה:** תוכנת WPF על `.NET Framework 4.8`, ארוזה כ-MSIX ל-Microsoft Store.
+- **האפליקציה:** תוכנת WPF על <code dir="ltr">.NET Framework 4.8</code>, ארוזה כ-MSIX ל-Microsoft Store.
 - **המיקום:** חלון שקוף מעל שורת המשימות. הוא קורא את מבנה השורה דרך UI Automation, ולא משנה את Explorer או מזריק אליו קוד.
 - **האנימציה:** הדיסק המסתובב מצויר בכרטיס המסך, וחוזר לשיטה הישנה כשאין כרטיס מתאים.
 - **ההתחברות ל-Spotify:** בשיטת OAuth עם PKCE, שמסתיימת במחשב עצמו. מפתחות ההתחברות מוצפנים באמצעות DPAPI של Windows.
@@ -104,12 +106,12 @@ TASKBAR PLAYER is an unofficial app. It is not made, endorsed or sponsored by Sp
 
 ### שלבי הבנייה
 
-הבנייה משתמשת במהדר C# שמגיע עם Windows. נדרשים גם Windows SDK (10.0.26100) ו-`.NET Framework 4.8.1 Developer Pack`.
+הבנייה משתמשת במהדר C#&lrm; שמגיע עם Windows. נדרשים גם Windows SDK (10.0.26100) ו-<code dir="ltr">.NET Framework 4.8.1 Developer Pack</code>.
 
-1. **בנייה:** `.\build.ps1` יוצר את `out\TaskbarPlayer.exe` ומריץ את הבדיקה העצמית שלו.
-2. **בנייה ובדיקות:** `.\build.ps1 -Test` מריץ גם את הבדיקות האוטומטיות.
-3. **חבילה לחנות:** `.\build_msix.ps1` בונה, בודק ויוצר MSIX לא חתום בתיקייה `releases\<version>\`.
-4. **התקנת ניסיון:** `.\install_test.ps1` מתקין במחשב הזה את החבילה האחרונה שנבנתה. נדרש מצב מפתחים. `-Remove` מסיר את האפליקציה.
+1. **בנייה:** <code dir="ltr">.&#92;build.ps1</code> יוצר את <code dir="ltr">out&#92;TaskbarPlayer.exe</code> ומריץ את הבדיקה העצמית שלו.
+2. **בנייה ובדיקות:** <code dir="ltr">.&#92;build.ps1 -Test</code> מריץ גם את הבדיקות האוטומטיות.
+3. **חבילה לחנות:** <code dir="ltr">.&#92;build_msix.ps1</code> בונה, בודק ויוצר MSIX לא חתום בתיקייה <code dir="ltr">releases&#92;&lt;version&gt;&#92;</code>.
+4. **התקנת ניסיון:** <code dir="ltr">.&#92;install_test.ps1</code> מתקין במחשב הזה את החבילה האחרונה שנבנתה. נדרש מצב מפתחים. <code dir="ltr">-Remove</code> מסיר את האפליקציה.
 
 ### תחזוקה ואחריות
 
