@@ -96,11 +96,11 @@ TASKBAR PLAYER is an unofficial app. It is not made, endorsed or sponsored by Sp
 
 ### מבנה התיקיות
 
-- **האפליקציה:** `src/`. בתוכה, `Taskbar/` מוצא את המקום הפנוי בשורת המשימות, `Media/` קורא מ-Windows מה מתנגן, `Spotify/` הוא החיבור ל-Spotify (רשות), `UI/` כולל את הנגן, את הפאנל ואת מדריך ההגדרה, ו-`Core/` כולל הגדרות, חישובי מיקום והפעלה עם Windows.
-- **בדיקות אוטומטיות:** `tests/`. ב-`tests/live/` יש בדיקות שפותחות חלונות אמיתיים על המסך.
-- **חבילת החנות:** `msix/`. המניפסט והלוגואים.
-- **עמוד החנות:** `store/`. הטקסטים וצילומי המסך.
-- **אפיון ועיצוב:** `docs/`
+- **האפליקציה:** <code dir="ltr">src/</code>. בתוכה, <code dir="ltr">Taskbar/</code> מוצא את המקום הפנוי בשורת המשימות, <code dir="ltr">Media/</code> קורא מ-Windows מה מתנגן, <code dir="ltr">Spotify/</code> הוא החיבור ל-Spotify (רשות), <code dir="ltr">UI/</code> כולל את הנגן, את הפאנל ואת מדריך ההגדרה, ו-<code dir="ltr">Core/</code> כולל הגדרות, חישובי מיקום והפעלה עם Windows.
+- **בדיקות אוטומטיות:** <code dir="ltr">tests/</code>. ב-<code dir="ltr">tests/live/</code> יש בדיקות שפותחות חלונות אמיתיים על המסך.
+- **חבילת החנות:** <code dir="ltr">msix/</code>. המניפסט והלוגואים.
+- **עמוד החנות:** <code dir="ltr">store/</code>. הטקסטים וצילומי המסך.
+- **אפיון ועיצוב:** <code dir="ltr">docs/</code>
 
 ### שלבי הבנייה
 
