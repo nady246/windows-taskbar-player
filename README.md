@@ -2,7 +2,7 @@
 
 **A small now-playing bar beside the Start button on the Windows 11 taskbar.**
 
-https://github.com/user-attachments/assets/e9527e11-c05a-4cd9-8be1-fb8d83ac68ff
+[![Play the 15-second demo of TASKBAR PLAYER](docs/demo-poster.jpg)](../../releases/download/demo-video/taskbar-player-demo-1.3.1.mp4)
 
 *A 15-second demo. The player is a real recording of version 1.3.1, and the background is drawn. | סרטון הדגמה של 15 שניות. הנגן צולם מגרסה 1.3.1 האמיתית, והרקע מצויר.*
 
@@ -48,8 +48,8 @@ The full details are in the [privacy policy](https://docs.google.com/document/d/
 - `src/`: the app. `Taskbar/` finds the free place on the taskbar, `Media/` reads what is playing from Windows, `Spotify/` holds the optional Spotify connection, `UI/` holds the bar, the panel and the setup guide, and `Core/` holds settings, layout and start with Windows.
 - `tests/`: automatic tests. `tests/live/` holds checks that open real windows on the screen.
 - `msix/`: the Store package manifest and logos.
-- `store/`: the Store texts, the privacy policy and screenshots.
-- `docs/`: specification, design and planning notes.
+- `store/`: the Store texts and screenshots.
+- `docs/`: specification and design.
 
 ### Build steps
 
@@ -99,8 +99,8 @@ TASKBAR PLAYER is an unofficial app. It is not made, endorsed or sponsored by Sp
 - `src/`: האפליקציה. `Taskbar/` מוצא את המקום הפנוי בשורת המשימות, `Media/` קורא מ-Windows מה מתנגן, `Spotify/` הוא החיבור ל-Spotify (רשות), `UI/` כולל את הנגן, את הפאנל ואת מדריך ההגדרה, ו-`Core/` כולל הגדרות, חישובי מיקום והפעלה עם Windows.
 - `tests/`: בדיקות אוטומטיות. ב-`tests/live/` יש בדיקות שפותחות חלונות אמיתיים על המסך.
 - `msix/`: המניפסט והלוגואים של חבילת החנות.
-- `store/`: הטקסטים לחנות, מדיניות הפרטיות וצילומי מסך.
-- `docs/`: אפיון, עיצוב ומסמכי תכנון.
+- `store/`: הטקסטים לחנות וצילומי מסך.
+- `docs/`: אפיון ועיצוב.
 
 ### שלבי הבנייה
 

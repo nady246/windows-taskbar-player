@@ -1,4 +1,4 @@
-# Draws the Store pictures. Needs out\TaskbarPlayer.exe (build.ps1), or -Exe. -Base: git show daa0587:store/screenshots/1_panel_en.png
+# Draws the Store pictures. Needs out\TaskbarPlayer.exe (build.ps1), or -Exe. -Base: git show d19eec5:store/screenshots/1_panel_en.png
 param([Parameter(Mandatory)]$Shots, [Parameter(Mandatory)]$Base, $Exe)
 $ErrorActionPreference='Stop'; $root = Split-Path (Split-Path $PSScriptRoot); $fw="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"; $wpf="$fw\WPF"
 if (!$Exe) { $Exe = "$root\out\TaskbarPlayer.exe" }
